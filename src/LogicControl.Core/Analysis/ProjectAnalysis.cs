@@ -16,6 +16,7 @@ public sealed class ProjectAnalysis
         IReadOnlyList<HardwareNode> hardware,
         IReadOnlyList<CommLink> comms,
         IReadOnlyList<Finding> findings,
+        AlarmList alarms,
         TimeSpan elapsed)
     {
         Project = project;
@@ -23,6 +24,7 @@ public sealed class ProjectAnalysis
         Hardware = hardware;
         Communications = comms;
         Findings = findings;
+        Alarms = alarms;
         Elapsed = elapsed;
     }
 
@@ -36,6 +38,9 @@ public sealed class ProjectAnalysis
     public IReadOnlyList<CommLink> Communications { get; }
 
     public IReadOnlyList<Finding> Findings { get; }
+
+    /// <summary>Every alarm the project raises, by its house conventions (alarm tables, diagnostic calls).</summary>
+    public AlarmList Alarms { get; }
 
     /// <summary>Read plus analysis, for the status bar - a 40 MB export should still say "under a second".</summary>
     public TimeSpan Elapsed { get; }
@@ -63,8 +68,9 @@ public sealed class ProjectAnalysis
         CrossReference xref = CrossReference.Build(project);
         IReadOnlyList<HardwareNode> hardware = HardwareTree.Build(project);
         IReadOnlyList<CommLink> comms = CommsMap.Build(project, xref, hardware);
-        IReadOnlyList<Finding> findings = FindingRules.Run(project, xref, hardware, comms);
+        AlarmList alarms = AlarmList.Build(project);
+        IReadOnlyList<Finding> findings = FindingRules.Run(project, xref, hardware, comms, alarms);
 
-        return new ProjectAnalysis(project, xref, hardware, comms, findings, clock.Elapsed);
+        return new ProjectAnalysis(project, xref, hardware, comms, findings, alarms, clock.Elapsed);
     }
 }

@@ -19,6 +19,12 @@ back as L5X for Studio 5000 to import.
   fires or checks, double coils, tags written from two tasks, RPIs slower than the task reading
   them, unscheduled programs, uncalled routines, undeclared tags and more. Click a finding's rung
   to open it.
+- **Alarms** - every alarm the project raises by its house conventions, not ALMD/ALMA: the GUI's
+  alarm table (`AlarmActive` bits, 16 a word, text in the bit descriptions) and diagnostic calls
+  (`JSR(zZ999_Diagnostics,...,kAlarm[N],...)`, text and remedy in the rung comment). Each with
+  what makes it come on, whether it is momentary, held until reset, latched or switched off, and
+  what resets it. Flags alarm texts nothing sets, alarms set with no text, and numbers that do not
+  match. *File > Export alarm list* writes it to Excel.
 
 **Comparing** (the Compare tab)
 
@@ -85,6 +91,13 @@ project file is Rockwell's own binary format and is not read directly.
   files' number order; the import dialog shows what each file creates or overwrites.
 - **Project copy** (Write into project copy...): needs a whole-controller export open. Studio 5000
   *File > Open*, type L5X, picks the file and builds a new .ACD from it.
+- **Open project** (Write into open project...): writes the drafts into the open export itself, and
+  Claude can do the same from the assistant panel.
+  - A backup is taken first and checked byte for byte, in %LOCALAPPDATA%\LogicControl\backups.
+  - The written file is read back before it replaces the export.
+  - Ask Claude to list or restore a backup to undo a write.
+  - Refused for safety programs and for files on a network share.
+  - Only the L5X changes; open or import it in Studio 5000 as above.
 
 ## Install
 

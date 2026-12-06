@@ -49,8 +49,10 @@ src/LogicControl.Core/        engine - MUST NOT reference any UI assembly
                               Claude's compare_* tools)
     Analysis/                 cross-reference, hardware tree, comms map, findings, ProjectAnalysis,
                               PlantModel + PlantLayout (several projects joined; the System tab),
-                              LogicSearch (the Search tab)
-    Reports/                  CsvTable (File > Export as CSV)
+                              LogicSearch (the Search tab), AlarmList + AlarmConventions (the Alarms
+                              tab: alarm tables and diagnostic calls, LC-ALM-*)
+    Reports/                  CsvTable (File > Export as CSV), XlsxWorkbook (.xlsx, no package),
+                              AlarmReport (File > Export alarm list)
     Assistant/                LogicTools (the AI's tool table), ClaudeClient (Messages API, SSE),
                               ConversationSession (tool-use loop), AssistantPrompt, McpServer
     Diagnostics/              rolling trace log, ported from NetControl
@@ -62,7 +64,8 @@ src/LogicControl.App/         WPF shell
                               Assistant/ the Claude panel
     Views/                    MainWindow, AppearanceWindow, UpdateWindow, LadderRungView, TopologyView
 tests/LogicControl.Tests/     xUnit, net10.0-windows (references the App); Fixtures/Line3.L5X and
-                              RobotCell.L5X (the controller Line3 talks to - the plant tests)
+                              RobotCell.L5X (the controller Line3 talks to - the plant tests), AlarmCell.L5X (both alarm
+                              conventions, LC-ALM-* planted and marked FINDING)
 installer/                    Inno Setup script; tools/publish.ps1 builds exe + installer
 .github/workflows/            verify (every push) and release (on a v* tag) - see RELEASING.md
 ```
@@ -74,6 +77,10 @@ installer/                    Inno Setup script; tools/publish.ps1 builds exe + 
   change to a rule's Subject or Location un-accepts what people accepted; change them deliberately.
   Each planted fault in `Fixtures/Line3.L5X` is marked with the rule it trips, and
   `AnalysisTests.EachPlantedFaultTripsItsRuleExactly` holds every rule to its count.
+- **Alarms come from house conventions** (AlarmConventions), not ALMD/ALMA: the AlarmActive table
+  (16 alarms a word, text in the bit descriptions) and zZ999_Diagnostics calls (text in the rung
+  comment). Unassigned/reserved/spare slots are listed but never reported. LC-ALM-* findings are
+  per table or per program, not per alarm, so a big cell does not drown the list.
 - **Under-report rather than invent.** An instruction missing from `InstructionCatalog` reads
   its operands; it never guesses a write.
 - **Appearance:** every colour in XAML is a `{DynamicResource}` token. The only literal allowed is
@@ -82,9 +89,18 @@ installer/                    Inno Setup script; tools/publish.ps1 builds exe + 
   Cyan = NetControl).
 - **Logix names are case-insensitive** - every lookup uses OrdinalIgnoreCase.
 - `UseWPF` drops `System.IO` from implicit usings; App files that touch files add `using System.IO;`.
-- **Writing never overwrites what was read.** ProjectMerger refuses its source path; exports go to
-  new files. A merge edits the original XML in place so everything the model does not understand
-  (modules, safety, tag values) survives untouched.
+- **Writing over what was read always takes a checked backup first.** ProjectMerger still refuses
+  its source path (Write into project copy). ProjectWriter is the only thing that writes into the
+  open export, in this order:
+  1. Refuse a network location (UNC or a mapped network drive - company policy).
+  2. Refuse a draft that goes into a safety program (Class="Safety").
+  3. Back up to %LOCALAPPDATA%\LogicControl\backups\<file name>\ and check the copy byte for byte.
+  4. Merge into `<export>.lcnew`, read that back with L5xReader and check every draft is in it.
+  5. Only then replace the export.
+
+  If any step fails, the export is left as it was. Backups are never pruned. A restore backs up
+  what it replaces, so it can be undone too. A merge edits the original XML in place, so everything
+  the model does not understand (modules, safety, tag values) survives untouched.
 - **Write what Studio 5000 writes.** L5xWriter's output must read back through L5xReader to the
   same drafts (AuthoringTests); when Studio 5000 rejects a file, the fix is a test first.
 - **The checker warns when it does not know** and errors only on what Studio 5000 would refuse. An
@@ -101,9 +117,30 @@ installer/                    Inno Setup script; tools/publish.ps1 builds exe + 
   are LC-PLT-*, planted in RobotCell.L5X and marked PLANT.
 - **Generic Ethernet module L5X is unverified** (ModuleFormats: CommMethod numbers, sizes in
   bytes). The first real import of a merged project with a module confirms or corrects it.
-- **The assistant can only change drafts.** LogicTools has no tool that touches a controller,
-  edits the opened project or writes any file other than the drafts (the --mcp host saves its own
-  .lcdev after each change); draft tools write the DevelopmentSet and return the checker's verdict. Keep it that way - new tools that act outside the drafts need a person in the loop.
+- **The assistant changes drafts, its own notes, and the open L5X - never a controller or an .ACD.**
+  The user decided (Dec 2026) that the app should get work done rather than stop at proposals.
+  Claude applies its drafts to the open export on its own (apply_drafts_to_project), but only
+  through ProjectWriter, so every write has a checked backup and restore_project_backup undoes it.
+  Each write shows in the chat. The tool refuses drafts with checker errors. Safety logic stays out
+  of reach: the prompt keeps Claude from drafting it and ProjectWriter refuses it. Notes
+  (ProjectMemory, memory_* tools): Claude may save them on its own, but every save and
+  forget shows in the chat (IToolHost.MemoryChanged), notes live only in
+  %LOCALAPPDATA%\LogicControl\memory, and they never reach the project or a controller.
+  Notes are keyed by controller name, and program notes by controller + program (every controller
+  has a MainProgram).
+- **Messages sent mid-turn are never a stop.** AssistantViewModel queues them; ConversationSession
+  takes them (IAssistantSink.TakeInterjection) at each tool-results step, the Claude Code back end
+  gets them attached to the next tool result (RunTool), and what is left at the end of a turn runs
+  next. Stop puts what was never delivered back in the box.
+- **What the tools may write:**
+  - the drafts (the --mcp host saves its own .lcdev after each change), and draft tools return the
+    checker's verdict;
+  - the notes;
+  - the open export, through ProjectWriter only.
+
+  No tool touches a controller, the .ACD, or any other file. A new tool that would write anywhere
+  else needs the same treatment: a backup or undo first, a notice in the chat, and the user's say-so
+  in this file.
 - **One tool table, three front ends**: the panel over the API (ConversationSession), the panel
   over the user's Claude Code (ClaudeCodeSession), and `LogicControl.exe --mcp` (McpServer). A tool
   added to LogicTools appears in all of them. Nothing may write to stdout in --mcp mode except

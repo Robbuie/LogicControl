@@ -1,0 +1,360 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  A paint cell's two alarm conventions, hand-written after a real Encore cell (no customer data):
+  an alarm table the GUI reads (program-scoped AlarmActive DINT[], 16 alarms a word, text in the
+  bit descriptions) and diagnostic calls (JSR zZ999_Diagnostics with kAlarm[N], text in the rung
+  comment as <Alarm[N]: text /*R*/ remedy>). Two robot programs from one template, for "identical".
+  Each deliberate fault is marked FINDING with the LC-ALM rule it trips.
+-->
+<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="34.05" TargetName="AlarmCell" TargetType="Controller" ContainsContext="false" ExportDate="Thu Nov 19 12:00:00 2026" ExportOptions="NoRawData L5KData DecoratedData ForceProtectedEncoding AllProjDocTrans">
+<Controller Use="Target" Name="AlarmCell" ProcessorType="1756-L83ES" MajorRev="34" MinorRev="11">
+<Modules>
+<Module Name="Local" CatalogNumber="1756-L83ES" Vendor="1" ProductType="14" ProductCode="211" Major="34" Minor="11" ParentModule="Local" ParentModPortId="1" Inhibited="false" MajorFault="true">
+<EKey State="Disabled"/>
+<Ports>
+<Port Id="1" Address="0" Type="ICP" Upstream="false">
+<Bus Size="4"/>
+</Port>
+</Ports>
+</Module>
+</Modules>
+<Tags>
+<Tag Name="AlwaysOff" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write">
+<Description>
+<![CDATA[Always Off]]>
+</Description>
+</Tag>
+<Tag Name="FaultReset" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write">
+<Description>
+<![CDATA[Fault Reset Request]]>
+</Description>
+</Tag>
+<Tag Name="AirOk" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
+<Tag Name="EStopOk" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
+<Tag Name="ConvHold" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
+<Tag Name="GateOpen" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
+<Tag Name="CommOk" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
+<Tag Name="CommFltMem" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
+<Tag Name="CarrierNo" TagType="Base" DataType="DINT" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
+<Tag Name="kAlarm" TagType="Base" DataType="DINT" Dimensions="100" Radix="Decimal" Constant="false" ExternalAccess="Read/Write">
+<Description>
+<![CDATA[Alarm Number
+Diagnostic Constants]]>
+</Description>
+</Tag>
+</Tags>
+<Programs>
+<Program Name="Cell" TestEdits="false" MainRoutineName="A001_Main" Disabled="false" UseAsFolder="false">
+<Tags>
+<Tag Name="AlarmActive" TagType="Base" DataType="DINT" Dimensions="4" Radix="Decimal" Constant="false" ExternalAccess="Read/Write">
+<Description>
+<![CDATA[Active
+Alarm
+Table]]>
+</Description>
+<Comments>
+<Comment Operand="[0]">
+<![CDATA[Alarm Word 0
+(0-15)
+To GUI]]>
+</Comment>
+<Comment Operand="[0].0">
+<![CDATA[Alarm 0
+(Reserved)]]>
+</Comment>
+<Comment Operand="[0].1">
+<![CDATA[Alarm 1
+Air Pressure
+Low]]>
+</Comment>
+<Comment Operand="[0].2">
+<![CDATA[Alarm 2
+Conveyor EStop
+Pressed]]>
+</Comment>
+<Comment Operand="[0].3">
+<![CDATA[Alarm 3
+Spare]]>
+</Comment>
+<Comment Operand="[0].4">
+<![CDATA[Alarm 4
+(Unassigned)]]>
+</Comment>
+<Comment Operand="[0].5">
+<![CDATA[Alarm 5
+Gate Open]]>
+</Comment>
+<Comment Operand="[0].6">
+<![CDATA[Alarm 6
+Old Warning]]>
+</Comment>
+<Comment Operand="[0].7">
+<![CDATA[Alarm 8
+Misnumbered Text]]>
+</Comment>
+<Comment Operand="[0].8">
+<![CDATA[Alarm 8
+Comm Fault Latched]]>
+</Comment>
+<Comment Operand="[1].0">
+<![CDATA[Alarm 16
+Word One First Bit]]>
+</Comment>
+<Comment Operand="[2]">
+<![CDATA[Carrier number for the GUI - a data word, not alarms]]>
+</Comment>
+</Comments>
+</Tag>
+</Tags>
+<Routines>
+<Routine Name="A001_Main" Type="RLL">
+<RLLContent>
+<Rung Number="0" Type="N">
+<Text>
+<![CDATA[JSR(M015_Alarm,0)JSR(B001_MapInputs,0)JSR(zZ999_Diagnostics,0);]]>
+</Text>
+</Rung>
+</RLLContent>
+</Routine>
+<Routine Name="M015_Alarm" Type="RLL">
+<RLLContent>
+<Rung Number="0" Type="N">
+<Comment>
+<![CDATA[Alarm 1: momentary]]>
+</Comment>
+<Text>
+<![CDATA[XIO(AirOk)OTE(AlarmActive[0].1);]]>
+</Text>
+</Rung>
+<Rung Number="1" Type="N">
+<Comment>
+<![CDATA[FINDING LC-ALM-002: set by logic, described as (Unassigned)]]>
+</Comment>
+<Text>
+<![CDATA[XIC(ConvHold)OTE(AlarmActive[0].4);]]>
+</Text>
+</Rung>
+<Rung Number="2" Type="N">
+<Comment>
+<![CDATA[Alarm 5: held until FaultReset]]>
+</Comment>
+<Text>
+<![CDATA[[XIC(GateOpen) ,XIC(AlarmActive[0].5) XIO(FaultReset) ]OTE(AlarmActive[0].5);]]>
+</Text>
+</Rung>
+<Rung Number="3" Type="N">
+<Comment>
+<![CDATA[FINDING LC-ALM-003 (table): needs AlwaysOff]]>
+</Comment>
+<Text>
+<![CDATA[XIC(AlwaysOff)XIC(AirOk)OTE(AlarmActive[0].6);]]>
+</Text>
+</Rung>
+<Rung Number="4" Type="N">
+<Comment>
+<![CDATA[FINDING LC-ALM-006: bit 7 is described as Alarm 8]]>
+</Comment>
+<Text>
+<![CDATA[XIO(EStopOk)OTE(AlarmActive[0].7);]]>
+</Text>
+</Rung>
+<Rung Number="5" Type="N">
+<Comment>
+<![CDATA[Alarm 8: latched]]>
+</Comment>
+<Text>
+<![CDATA[XIC(CommFltMem)OTL(AlarmActive[0].8);]]>
+</Text>
+</Rung>
+<Rung Number="6" Type="N">
+<Text>
+<![CDATA[XIC(FaultReset)OTU(AlarmActive[0].8);]]>
+</Text>
+</Rung>
+<Rung Number="7" Type="N">
+<Comment>
+<![CDATA[Alarm 16: word 1 bit 0]]>
+</Comment>
+<Text>
+<![CDATA[XIO(AirOk)OTE(AlarmActive[1].0);]]>
+</Text>
+</Rung>
+<Rung Number="8" Type="N">
+<Comment>
+<![CDATA[FINDING LC-ALM-001: Alarm 2 has text but only an OTU; Alarm 3 is a spare and is not reported]]>
+</Comment>
+<Text>
+<![CDATA[[OTU(AlarmActive[0].2) ,OTU(AlarmActive[0].3) ];]]>
+</Text>
+</Rung>
+<Rung Number="9" Type="N">
+<Comment>
+<![CDATA[A data word: not an alarm]]>
+</Comment>
+<Text>
+<![CDATA[MOV(CarrierNo,AlarmActive[2]);]]>
+</Text>
+</Rung>
+</RLLContent>
+</Routine>
+<Routine Name="B001_MapInputs" Type="RLL">
+<RLLContent>
+<Rung Number="0" Type="N">
+<Comment>
+<![CDATA[Initialising call - not an alarm]]>
+</Comment>
+<Text>
+<![CDATA[JSR(zZ999_Diagnostics,3,0,0,0);]]>
+</Text>
+</Rung>
+<Rung Number="1" Type="N">
+<Comment>
+<![CDATA[<@DIAG>
+#
+#	<Alarm[51]: Robot Ethernet Comm Faulted /*R*/ IP Address 192.168.20.10 >
+#]]>
+</Comment>
+<Text>
+<![CDATA[[XIO(CommOk) ,XIC(CommFltMem) XIO(FaultReset) ][OTE(CommFltMem) ,JSR(zZ999_Diagnostics,3,kDiag.Alarm.SafetyComm,kAlarm[51],kHelp.ENetCommFlt) ];]]>
+</Text>
+</Rung>
+<Rung Number="2" Type="N">
+<Comment>
+<![CDATA[<@DIAG>
+#	<Alarm[52]: Gate 1 Open >]]>
+</Comment>
+<Text>
+<![CDATA[XIC(GateOpen)JSR(zZ999_Diagnostics,3,kDiag.Alarm.Gates,kAlarm[52],kHelp.None);]]>
+</Text>
+</Rung>
+<Rung Number="3" Type="N">
+<Comment>
+<![CDATA[FINDING LC-ALM-004: kAlarm[52] again, with a different text
+<@DIAG>
+#	<Alarm[52]: Gate 2 Open >]]>
+</Comment>
+<Text>
+<![CDATA[XIC(GateOpen)XIC(ConvHold)JSR(zZ999_Diagnostics,3,kDiag.Alarm.Gates,kAlarm[52],kHelp.None);]]>
+</Text>
+</Rung>
+<Rung Number="4" Type="N">
+<Comment>
+<![CDATA[FINDING LC-ALM-005: this comment has no text for alarm 53]]>
+</Comment>
+<Text>
+<![CDATA[XIO(EStopOk)JSR(zZ999_Diagnostics,3,kDiag.Alarm.MagnFaults,kAlarm[53],kHelp.None);]]>
+</Text>
+</Rung>
+<Rung Number="5" Type="N">
+<Comment>
+<![CDATA[FINDING LC-ALM-003 (diagnostic): needs AlwaysOff
+<@DIAG>
+#	<Alarm[54]: Old Air Diagnostic >]]>
+</Comment>
+<Text>
+<![CDATA[XIC(AlwaysOff)XIO(AirOk)JSR(zZ999_Diagnostics,3,kDiag.Alarm.ProcessEquip,kAlarm[54],kHelp.None);]]>
+</Text>
+</Rung>
+</RLLContent>
+</Routine>
+<Routine Name="zZ999_Diagnostics" Type="RLL">
+<RLLContent>
+<Rung Number="0" Type="N">
+<Text>
+<![CDATA[NOP();]]>
+</Text>
+</Rung>
+</RLLContent>
+</Routine>
+</Routines>
+</Program>
+<Program Name="RobotA" TestEdits="false" MainRoutineName="R027_Alarm" Disabled="false" UseAsFolder="false">
+<Tags>
+<Tag Name="AlarmActive" TagType="Base" DataType="DINT" Dimensions="2" Radix="Decimal" Constant="false" ExternalAccess="Read/Write">
+<Description>
+<![CDATA[Active
+Robot
+Alarm
+Table]]>
+</Description>
+<Comments>
+<Comment Operand="[0].0">
+<![CDATA[Alarm 0
+(Reserved)]]>
+</Comment>
+<Comment Operand="[0].1">
+<![CDATA[Alarm 1
+Robot
+Faulted]]>
+</Comment>
+<Comment Operand="[0].2">
+<![CDATA[Alarm 2
+Eq1 (Unassigned)]]>
+</Comment>
+</Comments>
+</Tag>
+<Tag Name="RobotFault" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
+</Tags>
+<Routines>
+<Routine Name="R027_Alarm" Type="RLL">
+<RLLContent>
+<Rung Number="0" Type="N">
+<Text>
+<![CDATA[XIC(RobotFault)OTE(AlarmActive[0].1);]]>
+</Text>
+</Rung>
+</RLLContent>
+</Routine>
+</Routines>
+</Program>
+<Program Name="RobotB" TestEdits="false" MainRoutineName="R027_Alarm" Disabled="false" UseAsFolder="false">
+<Tags>
+<Tag Name="AlarmActive" TagType="Base" DataType="DINT" Dimensions="2" Radix="Decimal" Constant="false" ExternalAccess="Read/Write">
+<Description>
+<![CDATA[Active
+Robot
+Alarm
+Table]]>
+</Description>
+<Comments>
+<Comment Operand="[0].0">
+<![CDATA[Alarm 0
+(Reserved)]]>
+</Comment>
+<Comment Operand="[0].1">
+<![CDATA[Alarm 1
+Robot
+Faulted]]>
+</Comment>
+<Comment Operand="[0].2">
+<![CDATA[Alarm 2
+Eq1 (Unassigned)]]>
+</Comment>
+</Comments>
+</Tag>
+<Tag Name="RobotFault" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
+</Tags>
+<Routines>
+<Routine Name="R027_Alarm" Type="RLL">
+<RLLContent>
+<Rung Number="0" Type="N">
+<Text>
+<![CDATA[XIC(RobotFault)OTE(AlarmActive[0].1);]]>
+</Text>
+</Rung>
+</RLLContent>
+</Routine>
+</Routines>
+</Program>
+</Programs>
+<Tasks>
+<Task Name="MainTask" Type="CONTINUOUS" Priority="10" Watchdog="500" DisableUpdateOutputs="false" InhibitTask="false">
+<ScheduledPrograms>
+<ScheduledProgram Name="Cell"/>
+<ScheduledProgram Name="RobotA"/>
+<ScheduledProgram Name="RobotB"/>
+</ScheduledPrograms>
+</Task>
+</Tasks>
+</Controller>
+</RSLogix5000Content>

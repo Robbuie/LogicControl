@@ -258,6 +258,7 @@ public static class L5xReader
             },
             AliasFor = Str(e, "AliasFor"),
             Description = Description(e),
+            Comments = ReadComments(e),
             ExternalAccess = Str(e, "ExternalAccess"),
             Constant = Bool(e, "Constant"),
             Usage = usage,
@@ -477,6 +478,27 @@ public static class L5xReader
         dimensions is null || dimensions.Trim() == "0" ? null : dimensions;
 
     private static string? Description(XElement e) => Text(e.Element("Description"));
+
+    /// <summary>A tag's per-operand descriptions: <c>&lt;Comments&gt;&lt;Comment Operand="[2].1"&gt;</c>.</summary>
+    private static OperandComments ReadComments(XElement tag)
+    {
+        XElement? comments = tag.Element("Comments");
+        if (comments is null)
+        {
+            return OperandComments.Empty;
+        }
+
+        var items = new List<KeyValuePair<string, string>>();
+        foreach (XElement c in comments.Elements("Comment"))
+        {
+            if (Str(c, "Operand") is { Length: > 0 } operand && Text(c) is { } text)
+            {
+                items.Add(new(operand, text));
+            }
+        }
+
+        return items.Count == 0 ? OperandComments.Empty : new OperandComments(items);
+    }
 
     /// <summary>
     /// A description or comment: plain CDATA in a single-language project, one

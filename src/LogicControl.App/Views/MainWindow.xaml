@@ -274,6 +274,8 @@
           <MenuItem Header="_Hardware..." Click="OnExportCsv" Tag="Hardware" />
           <MenuItem Header="C_ommunications..." Click="OnExportCsv" Tag="Communications" />
         </MenuItem>
+        <MenuItem Header="Export _alarm list (Excel)..." Click="OnExportAlarms" IsEnabled="{Binding Alarms.HasAlarms}"
+                  ToolTip="The GUI alarm table, the diagnostic calls and the alarm findings, one sheet each" />
         <MenuItem Header="Close pro_ject" Command="{Binding CloseCommand}" />
         <Separator />
         <MenuItem Header="_New development set" Click="OnDevelopNew" />
@@ -295,6 +297,7 @@
         <MenuItem Header="_Develop" Click="OnShowDevelop" InputGestureText="Ctrl+8" />
         <MenuItem Header="Co_mpare" Click="OnShowTab" Tag="8" InputGestureText="Ctrl+9" />
         <MenuItem Header="Sea_rch all logic" Click="OnShowSearch" InputGestureText="Ctrl+Shift+F" />
+        <MenuItem Header="_Alarms" Click="OnShowTab" Tag="10" />
         <Separator />
         <MenuItem Header="F_ilter..." Click="OnFocusFilter" InputGestureText="Ctrl+F"
                   ToolTip="Narrow every grid at once - modules, links, tags, findings" />
@@ -355,6 +358,8 @@
                   ToolTip="One L5X per item, numbered in import order, for Studio 5000's Import" />
         <MenuItem Header="_Write into project copy..." Click="OnDevelopMerge" IsEnabled="{Binding CanMerge}"
                   ToolTip="{Binding MergeHint}" ToolTipService.ShowOnDisabled="True" />
+        <MenuItem Header="Write into _open project..." Click="OnDevelopApply" IsEnabled="{Binding CanMerge}"
+                  ToolTip="Write the drafts into the open export itself. A checked backup of the file is taken first." />
       </MenuItem>
 
       <MenuItem Header="_Compare">
@@ -1810,8 +1815,10 @@
                   <Button Style="{StaticResource SmallButton}" Content="Save..." Click="OnDevelopSave" ToolTip="Save the drafts to carry on later (Ctrl+S)" />
                   <Button Style="{StaticResource SmallButton}" Content="Export import files..." Click="OnDevelopExport" IsEnabled="{Binding CanExport}"
                           ToolTip="Write one L5X per item, numbered in import order, for Studio 5000's Import" />
-                  <Button Style="{StaticResource PrimaryButton}" Content="Write into project copy..." Click="OnDevelopMerge" IsEnabled="{Binding CanMerge}"
+                  <Button Style="{StaticResource SmallButton}" Content="Write into project copy..." Click="OnDevelopMerge" IsEnabled="{Binding CanMerge}"
                           ToolTip="{Binding MergeHint}" ToolTipService.ShowOnDisabled="True" Margin="4,0,0,0" />
+                  <Button Style="{StaticResource PrimaryButton}" Content="Write into open project..." Click="OnDevelopApply" IsEnabled="{Binding CanMerge}"
+                          ToolTip="Write the drafts into the open export itself. A checked backup of the file is taken first." Margin="4,0,0,0" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal">
                   <Button Style="{StaticResource SmallButton}" Content="Data type" Command="{Binding NewDataTypeCommand}" ToolTip="New user-defined data type" />
@@ -2073,6 +2080,103 @@
               </DataGrid>
             </DockPanel>
           </TabItem>
+
+          <!-- ======================================================== alarms -->
+          <!-- Every alarm the project raises by its house conventions: the GUI's alarm table
+               (AlarmActive bits, text in the bit descriptions) and the diagnostic calls (JSR to
+               zZ999_Diagnostics, text in the rung comment). Problems - no text, text nothing
+               sets, switched off - are shaded in the warning colour. -->
+          <TabItem Header="{Binding Alarms.Header}">
+            <DockPanel Margin="6,8,6,0" DataContext="{Binding Alarms}">
+              <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                <ComboBox DockPanel.Dock="Left" Width="160" Margin="0,0,8,0" VerticalContentAlignment="Center"
+                          ItemsSource="{x:Static vm:AlarmsViewModel.SourceChoices}" SelectedIndex="{Binding Source, Mode=TwoWay}" />
+                <CheckBox DockPanel.Dock="Right" Content="Every program" IsChecked="{Binding ShowEveryProgram}" VerticalAlignment="Center" Margin="10,0,0,0"
+                          ToolTip="Programs with identical alarms (robots from one template) are shown once unless this is ticked" />
+                <CheckBox DockPanel.Dock="Right" Content="Unassigned slots" IsChecked="{Binding ShowPlaceholders}" VerticalAlignment="Center" Margin="10,0,0,0"
+                          ToolTip="Show reserved, spare and unassigned slots that nothing sets" />
+                <CheckBox DockPanel.Dock="Right" Content="Only problems" IsChecked="{Binding OnlyProblems}" VerticalAlignment="Center" Margin="10,0,0,0"
+                          ToolTip="Alarms set with no text, texts nothing sets, and alarms switched off with AlwaysOff" />
+                <TextBox Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}" VerticalContentAlignment="Center"
+                         ToolTip="Text, alarm number, program, tag or condition">
+                  <TextBox.InputBindings>
+                    <KeyBinding Key="Escape" Command="{Binding ClearQueryCommand}" />
+                  </TextBox.InputBindings>
+                </TextBox>
+              </DockPanel>
+              <TextBlock DockPanel.Dock="Top" Style="{StaticResource Muted}" Text="{Binding Summary}" TextWrapping="Wrap" Margin="0,0,0,6" />
+              <DataGrid ItemsSource="{Binding Rows}" MouseDoubleClick="OnAlarmDoubleClick"
+                        AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="None"
+                        SelectionMode="Single" CanUserAddRows="False" BorderThickness="0" RowHeight="NaN"
+                        EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                        ToolTip="Double-click an alarm to open the rung that raises it">
+                <DataGrid.RowStyle>
+                  <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding IsProblem}" Value="True">
+                        <Setter Property="Background" Value="{DynamicResource row-warn}" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </DataGrid.RowStyle>
+                <DataGrid.Columns>
+                  <DataGridTextColumn Header="Program" Binding="{Binding Program}" Width="110" />
+                  <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="90" />
+                  <DataGridTextColumn Header="#" Binding="{Binding Number}" Width="50" />
+                  <DataGridTextColumn Header="Bit / number" Binding="{Binding Address}" Width="130">
+                    <DataGridTextColumn.ElementStyle>
+                      <Style TargetType="TextBlock" BasedOn="{StaticResource MonoText}" />
+                    </DataGridTextColumn.ElementStyle>
+                  </DataGridTextColumn>
+                  <DataGridTextColumn Header="Text" Binding="{Binding Text}" Width="2*" FontWeight="SemiBold">
+                    <DataGridTextColumn.ElementStyle>
+                      <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                        <Setter Property="TextWrapping" Value="Wrap" />
+                        <Setter Property="Margin" Value="0,4" />
+                      </Style>
+                    </DataGridTextColumn.ElementStyle>
+                  </DataGridTextColumn>
+                  <DataGridTextColumn Header="Behaviour" Binding="{Binding Behaviour}" Width="110" />
+                  <DataGridTextColumn Header="Comes on when" Binding="{Binding Conditions}" Width="3*">
+                    <DataGridTextColumn.ElementStyle>
+                      <Style TargetType="TextBlock" BasedOn="{StaticResource MonoText}">
+                        <Setter Property="TextWrapping" Value="Wrap" />
+                        <Setter Property="Margin" Value="0,4" />
+                      </Style>
+                    </DataGridTextColumn.ElementStyle>
+                  </DataGridTextColumn>
+                  <DataGridTextColumn Header="Reset by" Binding="{Binding ResetBy}" Width="130" />
+                  <DataGridTextColumn Header="Remedy" Binding="{Binding Remedy}" Width="*">
+                    <DataGridTextColumn.ElementStyle>
+                      <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                        <Setter Property="TextWrapping" Value="Wrap" />
+                        <Setter Property="Margin" Value="0,4" />
+                      </Style>
+                    </DataGridTextColumn.ElementStyle>
+                  </DataGridTextColumn>
+                  <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="100" />
+                  <DataGridTextColumn Header="Raised at" Binding="{Binding Where}" Width="190">
+                    <DataGridTextColumn.ElementStyle>
+                      <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                        <Setter Property="Foreground" Value="{DynamicResource txt-2}" />
+                        <Setter Property="TextWrapping" Value="Wrap" />
+                        <Setter Property="Margin" Value="0,4" />
+                      </Style>
+                    </DataGridTextColumn.ElementStyle>
+                  </DataGridTextColumn>
+                  <DataGridTextColumn Header="Same as" Binding="{Binding SameAs}" Width="120">
+                    <DataGridTextColumn.ElementStyle>
+                      <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                        <Setter Property="Foreground" Value="{DynamicResource txt-2}" />
+                        <Setter Property="TextWrapping" Value="Wrap" />
+                        <Setter Property="Margin" Value="0,4" />
+                      </Style>
+                    </DataGridTextColumn.ElementStyle>
+                  </DataGridTextColumn>
+                </DataGrid.Columns>
+              </DataGrid>
+            </DockPanel>
+          </TabItem>
         </TabControl>
       </Border>
 
@@ -2167,7 +2271,7 @@
             <DockPanel>
               <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
                 <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="Send" Command="{Binding SendCommand}" MinWidth="70" Margin="0"
-                        ToolTip="Send (Enter). Shift+Enter for a new line." />
+                        ToolTip="Send (Enter). Shift+Enter for a new line. While Claude is working, it reads what you send at its next step without stopping." />
                 <Button DockPanel.Dock="Right" Style="{StaticResource DangerButton}" Content="Stop" Command="{Binding StopCommand}" MinWidth="64" Margin="0,0,6,0"
                         Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisible}}" />
                 <CheckBox Content="Include what I'm looking at" IsChecked="{Binding IncludeContext}" VerticalAlignment="Center"

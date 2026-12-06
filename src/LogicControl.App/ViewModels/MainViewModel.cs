@@ -5,6 +5,8 @@ using LogicControl.App.Composition;
 using LogicControl.App.ViewModels.Assistant;
 using LogicControl.App.ViewModels.Develop;
 using LogicControl.Core.Analysis;
+using LogicControl.Core.Assistant;
+using LogicControl.Core.Authoring;
 using LogicControl.Core.L5x;
 using LogicControl.Core.Model;
 
@@ -31,6 +33,7 @@ public sealed class MainViewModel : ObservableObject
     public const int DevelopTab = 7;
     public const int CompareTab = 8;
     public const int SearchTab = 9;
+    public const int AlarmsTab = 10;
 
     private ProjectAnalysis? _analysis;
     private string? _filePath;
@@ -64,10 +67,15 @@ public sealed class MainViewModel : ObservableObject
     public MainViewModel(
         IApiKeyStore? keys = null, Func<HttpMessageHandler?>? handler = null, string? model = null,
         AssistantBackend? backend = null, ClaudeCodeEnvironment? claudeCode = null, RecentFiles? recent = null,
-        AcceptedFindings? accepted = null)
+        AcceptedFindings? accepted = null, ProjectMemory? memory = null, ProjectBackups? backups = null)
     {
+        // The app gives the real folder; tests and anything else back up into the temp folder.
+        Backups = backups ?? new ProjectBackups(Path.Combine(Path.GetTempPath(), "LogicControl", "backups"));
         Recent = recent ?? new RecentFiles();
         Accepted = accepted ?? new AcceptedFindings();
+
+        // Before the assistant: its tool table offers the memory tools only when there is a memory.
+        Memory = memory ?? new ProjectMemory(null);
         SystemView = new SystemViewModel(this);
         Compare = new CompareViewModel(this);
         Assistant = new AssistantViewModel(this, keys ?? new MemoryKeyStore(), handler, model, backend, claudeCode);
@@ -85,6 +93,7 @@ public sealed class MainViewModel : ObservableObject
         ClearFilterCommand = new RelayCommand(() => Filter = string.Empty);
         ShowOperandCommand = new RelayParameterCommand(o => ShowOperand(o as string), o => o is string { Length: > 0 });
         Search = new SearchViewModel(() => _analysis);
+        Alarms = new AlarmsViewModel(() => _analysis);
         OpenSiteCommand = new RelayParameterCommand(o => OpenSite(o), o => SiteOf(o) is not null);
         StartDevelopingCommand = new RelayCommand(StartDeveloping);
         EditRoutineCommand = new RelayCommand(() => EditRung(null), CanEditRoutine);
@@ -349,6 +358,9 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>Findings accepted for this controller, kept between runs.</summary>
     public AcceptedFindings Accepted { get; }
 
+    /// <summary>What the assistant remembers per controller and program between chats. In memory only unless the app gives it a folder.</summary>
+    public ProjectMemory Memory { get; }
+
     private bool _showAccepted;
 
     /// <summary>Accepted findings are left out of the list unless this is on.</summary>
@@ -478,6 +490,9 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>The Search tab.</summary>
     public SearchViewModel Search { get; }
 
+    /// <summary>The Alarms tab: the alarm table and diagnostic calls, by the project's conventions.</summary>
+    public AlarmsViewModel Alarms { get; }
+
     /// <summary>
     /// Raised after <see cref="OpenSite"/> has put a routine on the Logic tab: the index in
     /// <see cref="RoutineViewModel.Lines"/> to scroll into view. The window does the scrolling.
@@ -537,6 +552,44 @@ public sealed class MainViewModel : ObservableObject
 
     public Task ReloadAsync() => _filePath is null ? Task.CompletedTask : OpenAsync(_filePath);
 
+    /// <summary>Where the open export is backed up before LogicControl writes into it.</summary>
+    public ProjectBackups Backups { get; }
+
+    /// <summary>
+    /// Writes the Develop tab's drafts into the open export itself - a checked backup first, see
+    /// <see cref="ProjectWriter"/> - and shows the result. Throws with the reason when it cannot;
+    /// the export is then unchanged.
+    /// </summary>
+    public ApplyResult ApplyDraftsToProject()
+    {
+        string path = _analysis is not null && _filePath is not null ? _filePath : throw new InvalidOperationException("Open a whole-controller export first.");
+        Develop.CommitPending();
+        ApplyResult result = ProjectWriter.Apply(path, Develop.Set, Backups);
+        ShowAgain(path);
+        Develop.Message = $"Wrote the drafts into {Path.GetFileName(path)}. Backup of the file as it was: {result.Backup.Path}. "
+            + "Open or import it in Studio 5000 for the change to reach the .ACD.";
+        return result;
+    }
+
+    /// <summary>Backups of the open export, newest first.</summary>
+    public IReadOnlyList<ProjectBackup> ListBackups() => _filePath is null ? [] : Backups.List(_filePath);
+
+    /// <summary>Puts <paramref name="backup"/> back over the open export (what is there is backed up first) and shows it.</summary>
+    public ProjectBackup RestoreBackup(ProjectBackup backup)
+    {
+        string path = _filePath ?? throw new InvalidOperationException("No export is open.");
+        ProjectBackup undo = Backups.Restore(path, backup);
+        ShowAgain(path);
+        return undo;
+    }
+
+    /// <summary>Reads the export again at once - the next tool call must see what was just written.</summary>
+    private void ShowAgain(string path)
+    {
+        Load(ProjectAnalysis.Open(path));
+        RaiseAll();
+    }
+
     /// <summary>Shows an analysis that has already been built - what <see cref="OpenAsync"/> ends with.</summary>
     public void Load(ProjectAnalysis analysis)
     {
@@ -590,6 +643,7 @@ public sealed class MainViewModel : ObservableObject
         }
 
         ApplyFilter();
+        Alarms.Refresh();
         SystemView.Rebuild();
         Compare.Refresh();
         RaiseAll();
@@ -624,6 +678,7 @@ public sealed class MainViewModel : ObservableObject
         SelectedModule = null;
         Error = null;
         ApplyFilter();
+        Alarms.Refresh();
         SystemView.Rebuild();
         RaiseAll();
     }
@@ -698,6 +753,7 @@ public sealed class MainViewModel : ObservableObject
         FindingSite site => site,
         SearchHit hit => hit.Site,
         FindingRowViewModel row => row.Sites.FirstOrDefault(),
+        AlarmRowViewModel alarm => alarm.Sites.FirstOrDefault(),
         TagUseRowViewModel use when use.Use.Routine != "(alias)" => FindingSite.Of(use.Use),
         Core.Logic.TagUse use when use.Routine != "(alias)" => FindingSite.Of(use),
         _ => null,

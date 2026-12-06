@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.7.0 - alarms, memory, and writing the open project
+
+- **Alarms tab** (View > Alarms): every alarm the project raises, read from its house conventions
+  rather than ALMD/ALMA. Two are built in, the ones in Encore's paint cells:
+  - the **GUI alarm table** - a program-scoped `AlarmActive` DINT array the GUI reads; 16 alarms a
+    word, so alarm number = word x 16 + bit; the text is the bit's description ("Alarm 33 ...").
+  - **diagnostic calls** - `JSR(zZ999_Diagnostics,3,kDiag.Alarm.<Category>,kAlarm[N],kHelp.<x>)`
+    with `<Alarm[N]: text /*R*/ remedy>` in the rung comment.
+  Each alarm shows what has to be true for it to come on (read from the rung's branches: `GateOpen
+  OR (AlarmActive[0].5 AND NOT Req.FaultReset)`), whether it is momentary, held until reset,
+  latched or switched off with AlwaysOff, and what resets it. Programs with identical alarms (robots
+  from one template) are shown once. Double-click a row to open its rung.
+- **File > Export alarm list (Excel)**: the GUI table, the diagnostics and the alarm findings, a
+  sheet each, with a frozen, filtered header. Written without a package (Reports/XlsxWorkbook).
+- **Alarm findings**, LC-ALM-001..006: text nothing sets; set with no text (or "Unassigned");
+  can never come on (AlwaysOff); one kAlarm number with two texts; a diagnostic call with no text
+  for its number; a description whose "Alarm N" is not the bit it is on. Unassigned, reserved and
+  spare slots are never reported.
+- Tags keep their per-bit and per-member descriptions (Studio's `<Comments>`) - `TagInfo.Comments`.
+- Claude can read the alarm list: a new `list_alarms` tool, in the panel and over MCP.
+- **Claude remembers between chats**, per controller and per program. Notes are kept in
+  %LOCALAPPDATA%\LogicControl\memory\<controller>.json, keyed by controller name like accepted
+  findings. A new chat starts with the controller's notes (the program on screen first). Claude saves
+  facts it established or was told on its own, shows each one in the chat as it is saved, and asks
+  before keeping anything less certain. Say "remember ..." or "forget note 4". A note whose tags or
+  routines are gone from a newer export is marked "may be out of date". Tools: `memory_read`,
+  `memory_save`, `memory_forget`. The panel, Claude Code and `--mcp` all share the same notes.
+- **Write into the open project**, by you (Develop > Write into open project...) or by Claude
+  (`apply_drafts_to_project`). Claude now carries a change through: it drafts it, checks it, fixes
+  every error and writes it in, without stopping at a proposal.
+  - Every write backs the file up first, to %LOCALAPPDATA%\LogicControl\backups\<file>\, and
+    checks the copy byte for byte.
+  - The new file is merged into `<export>.lcnew` and read back before it replaces the export, so a
+    failure leaves the export as it was.
+  - `list_project_backups` and `restore_project_backup` undo a write. A restore backs up what it
+    replaces, so it can be undone too.
+  - Refused for drafts with checker errors, for GuardLogix safety programs, and for files on a
+    network location.
+  - Only the L5X changes - never the .ACD or a controller.
+- **Type while Claude works.** Send stays on while Claude is working and does not stop it. The
+  message appears in the chat at once, and Claude reads it at its next step: with the next tool
+  results (API key), or attached to the next tool result (Claude Code). If Claude was already
+  writing its answer, the message is asked next, straight away. If you press Stop, whatever Claude
+  never got goes back into the box.
+
 ## 0.6.0 - search, CSV and accepted findings; lighter on memory
 
 - **Search all logic** (View > Search all logic, Ctrl+Shift+F): text or a tag name in every rung,

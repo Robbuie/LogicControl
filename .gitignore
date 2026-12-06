@@ -24,3 +24,6 @@ TestResults/
 
 # Working copies synced to and from Claude sessions. Never committed.
 .claude-scratch/
+
+# Files Claude produced for the user (plant data) - not source
+Claude outputs/

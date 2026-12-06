@@ -118,6 +118,13 @@ public sealed class ConversationSession(ClaudeClient client, LogicTools tools, A
                     });
                 }
 
+                // What the user typed while the tools ran goes with their results, after them as
+                // the API requires, so Claude reads it at this step without the turn stopping.
+                if (sink.TakeInterjection() is { Length: > 0 } typed)
+                {
+                    results.Add(new JsonObject { ["type"] = "text", ["text"] = AssistantPrompt.Interjection(typed) });
+                }
+
                 _messages.Add(new JsonObject { ["role"] = "user", ["content"] = results });
             }
 
@@ -392,6 +399,12 @@ public interface IAssistantSink
 
     /// <summary>Something the person should know that is not Claude talking - a cut-off answer, a round limit.</summary>
     void Notice(string text);
+
+    /// <summary>
+    /// What the user sent while the turn was running, not yet given to Claude - taken (and so
+    /// cleared) at each step between tool calls. Null when there is nothing.
+    /// </summary>
+    string? TakeInterjection() => null;
 }
 
 /// <summary>Which model, how long an answer may be, and what it is told it is.</summary>

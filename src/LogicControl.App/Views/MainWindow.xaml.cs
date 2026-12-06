@@ -381,6 +381,38 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>File > Export alarm list: the alarm workbook, saved where the person picks.</summary>
+    private void OnExportAlarms(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { Analysis: { } analysis } vm)
+        {
+            return;
+        }
+
+        string name = $"{analysis.Project.Controller.Name} alarms.xlsx";
+        var dialog = new SaveFileDialog
+        {
+            Title = "Export the alarm list to Excel",
+            Filter = "Excel workbook (*.xlsx)|*.xlsx",
+            FileName = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)),
+            InitialDirectory = vm.FilePath is { } open ? Path.GetDirectoryName(open) : null,
+        };
+
+        if (dialog.ShowDialog(this) != true)
+        {
+            return;
+        }
+
+        try
+        {
+            Core.Reports.AlarmReport.Workbook(analysis.Alarms).Save(dialog.FileName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, $"Could not write {dialog.FileName}: {ex.Message}", "Export alarm list", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     private void OnCopyExportPath(object sender, RoutedEventArgs e)
     {
         if (ViewModel?.FilePath is { } path)
@@ -982,6 +1014,40 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnDevelopApply(object sender, RoutedEventArgs e)
+    {
+        if (Develop is not { CanMerge: true } || ViewModel is not { FilePath: { } source } vm)
+        {
+            return;
+        }
+
+        if (MessageBox.Show(
+                this,
+                $"Write the drafts into {Path.GetFileName(source)}?\n\nA backup of the file is taken and checked first, in "
+                + $"{vm.Backups.Folder}. Only the L5X changes - open or import it in Studio 5000 for the change to reach the .ACD.",
+                "Write into open project",
+                MessageBoxButton.OKCancel,
+                MessageBoxImage.Question) != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        try
+        {
+            ApplyResult result = vm.ApplyDraftsToProject();
+            MessageBox.Show(
+                this,
+                $"Wrote the drafts into {Path.GetFileName(source)}.\n\n{result.Report}\n\nThe file as it was: {result.Backup.Path}",
+                "Project written",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or Core.L5x.L5xFormatException or System.Xml.XmlException)
+        {
+            Fail("Did not write into the project", ex);
+        }
+    }
+
     /// <summary>Double-clicking a rung on the Logic tab edits it - the draft opens on that rung.</summary>
     private void OnLogicLineMouseDown(object sender, MouseButtonEventArgs e)
     {
@@ -1006,6 +1072,14 @@ public partial class MainWindow : Window
         if (sender is DataGrid { SelectedItem: Core.Analysis.SearchHit hit } && ViewModel is { } vm)
         {
             vm.OpenSiteCommand.Execute(hit);
+        }
+    }
+
+    private void OnAlarmDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is DataGrid { SelectedItem: AlarmRowViewModel row } && ViewModel is { } vm)
+        {
+            vm.OpenSiteCommand.Execute(row);
         }
     }
 

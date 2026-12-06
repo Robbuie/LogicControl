@@ -23,7 +23,8 @@ public static class FindingRules
     private const double FastRpiMs = 2.0;
 
     public static IReadOnlyList<Finding> Run(
-        PlcProject project, CrossReference xref, IReadOnlyList<HardwareNode> hardware, IReadOnlyList<CommLink> comms)
+        PlcProject project, CrossReference xref, IReadOnlyList<HardwareNode> hardware, IReadOnlyList<CommLink> comms,
+        AlarmList? alarms = null)
     {
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(xref);
@@ -57,6 +58,11 @@ public static class FindingRules
             UncalledRoutines(project, xref, findings);
             UnresolvedNames(xref, findings);
             UnusedDefinitions(project, xref, findings);
+        }
+
+        if (alarms is not null)
+        {
+            findings.AddRange(alarms.Findings);
         }
 
         return findings

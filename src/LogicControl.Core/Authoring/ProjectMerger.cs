@@ -155,7 +155,7 @@ public static class ProjectMerger
         return report;
     }
 
-    private static XDocument LoadPreservingFormat(string path)
+    internal static XDocument LoadPreservingFormat(string path)
     {
         var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
         using var reader = XmlReader.Create(path, settings);

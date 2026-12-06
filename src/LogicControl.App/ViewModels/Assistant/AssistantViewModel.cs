@@ -57,6 +57,10 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
     private string _usageText = string.Empty;
     private bool _hasKey;
     private object? _lastDraft;
+    private string? _notesShownFor;
+
+    /// <summary>Messages sent while Claude was working that it has not been given yet - see <see cref="TakeInterjection"/>.</summary>
+    private readonly List<string> _typedWhileWorking = [];
 
     /// <param name="backend">Null picks: an API key if one is stored, otherwise Claude Code.</param>
     public AssistantViewModel(
@@ -121,7 +125,11 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
 
     public bool IsBusy => _running is not null;
 
-    public bool CanSend => !IsBusy && IsReady && _input.Trim().Length > 0;
+    /// <summary>
+    /// Whether Send does anything. Also while Claude is working: the message is shown at once and
+    /// given to Claude at its next step, without stopping it.
+    /// </summary>
+    public bool CanSend => IsReady && _input.Trim().Length > 0;
 
     public bool HasKey => _hasKey;
 
@@ -344,7 +352,7 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
         {
             if (context is null)
             {
-                return Task.FromResult(_tools.Execute(name, input));
+                return Task.FromResult(RunTool(name, input));
             }
 
             var done = new TaskCompletionSource<ToolResult>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -352,7 +360,7 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
             {
                 try
                 {
-                    done.SetResult(_tools.Execute(name, input));
+                    done.SetResult(RunTool(name, input));
                 }
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or JsonException or KeyNotFoundException)
                 {
@@ -361,6 +369,18 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
             }, null);
             return done.Task;
         };
+    }
+
+    /// <summary>
+    /// Runs a tool for Claude Code. Its turn is a process we only read from, so a message sent
+    /// while it works reaches it the one way it reads anything mid-turn: with the next tool result.
+    /// </summary>
+    private ToolResult RunTool(string name, JsonElement input)
+    {
+        ToolResult result = _tools.Execute(name, input);
+        return TakeInterjection() is { } typed
+            ? result with { Text = result.Text + "\n\n" + AssistantPrompt.Interjection(typed) }
+            : result;
     }
 
     /// <summary>Stops Claude Code and the pipe - the window is closing.</summary>
@@ -492,9 +512,15 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
     {
         string text = _input.Trim();
         IsOpen = true;
-        if (text.Length == 0 || IsBusy || !IsReady)
+        if (text.Length == 0 || !IsReady)
         {
             // Not ready yet: the question stays in the box and the panel shows what is missing.
+            return;
+        }
+
+        if (IsBusy)
+        {
+            SendWhileWorking(text);
             return;
         }
 
@@ -529,7 +555,20 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
 
         try
         {
-            await session.RunTurnAsync(text, _includeContext ? BuildContext() : null, this, _running.Token).ConfigureAwait(true);
+            string? next = text;
+            while (next is not null)
+            {
+                await session.RunTurnAsync(next, _includeContext ? BuildContext() : null, this, _running.Token).ConfigureAwait(true);
+
+                // Sent after Claude's last tool call, so it had no step to read it at: it is the
+                // next question, asked straight away.
+                next = TakeInterjection();
+                if (next is not null)
+                {
+                    _current = null;
+                    Status = "Thinking...";
+                }
+            }
         }
         catch (OperationCanceledException)
         {
@@ -541,6 +580,7 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
         }
         finally
         {
+            ReturnUndelivered();
             _running.Dispose();
             _running = null;
             _current = null;
@@ -551,8 +591,50 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
 
     private void Stop() => _running?.Cancel();
 
+    /// <summary>
+    /// A message sent while Claude is working: shown in the chat now, kept until Claude's next step
+    /// (between tool calls, or after its answer), and never a reason to stop what it is doing.
+    /// </summary>
+    private void SendWhileWorking(string text)
+    {
+        Input = string.Empty;
+        _main.Develop.CommitPending();
+        Add(new ChatMessageViewModel(ChatRole.User, text));
+
+        // Whatever Claude writes next goes below the message, not into the bubble above it.
+        _current = null;
+        _typedWhileWorking.Add(text);
+        Status = "Claude will read that at its next step...";
+    }
+
+    /// <summary>What was sent while Claude worked and not yet given to it - taken, so it is given once.</summary>
+    internal string? TakeInterjection()
+    {
+        if (_typedWhileWorking.Count == 0)
+        {
+            return null;
+        }
+
+        string text = string.Join("\n\n", _typedWhileWorking);
+        _typedWhileWorking.Clear();
+        return text;
+    }
+
+    /// <summary>After a stop or an error, what Claude never got goes back in the box rather than being lost.</summary>
+    private void ReturnUndelivered()
+    {
+        if (TakeInterjection() is not { } undelivered)
+        {
+            return;
+        }
+
+        Input = _input.Trim().Length == 0 ? undelivered : undelivered + "\n\n" + _input;
+        Add(new ChatNoticeViewModel("Claude did not get your last message; it is back in the box."));
+    }
+
     private void NewChat()
     {
+        _notesShownFor = null;
         _session?.Reset();
         Items.Clear();
         UsageText = string.Empty;
@@ -636,6 +718,18 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
             sb.AppendLine(CultureInfo.InvariantCulture, $"Develop tab: {_main.Develop.Items.Count - 1} draft(s), {_main.Develop.ErrorCount} error(s) - list_drafts shows them.");
         }
 
+        // The notes go with the first message about a controller in a chat, not with every one:
+        // the conversation keeps them after that, and memory_read is there for the rest.
+        if (_main.Analysis is { } open && !string.Equals(_notesShownFor, open.Project.Controller.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            _notesShownFor = open.Project.Controller.Name;
+            string? focus = _main.SelectedTab == MainViewModel.LogicTab ? _main.Routine?.Routine?.Owner : null;
+            string notes = ProjectMemory.Summary(_main.Memory.NotesFor(open.Project.Controller.Name), open.Project, focus);
+            sb.AppendLine(notes.Length == 0
+                ? $"Nothing is remembered about {open.Project.Controller.Name} from earlier chats."
+                : $"Remembered about {open.Project.Controller.Name} from earlier chats:\n{notes.TrimEnd()}");
+        }
+
         return sb.ToString();
     }
 
@@ -675,6 +769,8 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
 
     void IAssistantSink.Notice(string text) => Add(new ChatNoticeViewModel(text));
 
+    string? IAssistantSink.TakeInterjection() => TakeInterjection();
+
     /// <summary>A tool call in words, for the activity line: "Reading MainProgram/MainRoutine".</summary>
     internal static string Describe(string name, JsonElement input)
     {
@@ -695,6 +791,7 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
             "tag_references" => $"Cross-referencing {Arg("tag")}",
             "get_data_type" => $"Looking up {Arg("name")}",
             "list_findings" => "Reading the findings",
+            "list_alarms" => Arg("program") is { Length: > 0 } ap ? $"Reading the alarms in {ap}" : "Reading the alarm list",
             "list_communications" => "Reading the communications map",
             "list_hardware" => "Reading the I/O tree",
             "instruction_help" => $"Checking {Arg("mnemonic").ToUpperInvariant()}",
@@ -709,6 +806,12 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
             "compare_item" => $"Comparing {Arg("kind")} {Arg("name")}",
             "read_other_routine" => $"Reading {Arg("program")}/{Arg("routine")} in the other export",
             "open_comparison" => "Opening the other export",
+            "memory_read" => "Reading the notes from earlier chats",
+            "apply_drafts_to_project" => "Writing the drafts into the open export (backup first)",
+            "list_project_backups" => "Listing the export's backups",
+            "restore_project_backup" => "Restoring a backup of the export",
+            "memory_save" => "Remembering a note",
+            "memory_forget" => input.ValueKind == JsonValueKind.Object && input.TryGetProperty("id", out JsonElement id) ? $"Forgetting note #{id}" : "Forgetting a note",
             _ => name,
         };
     }
@@ -722,6 +825,28 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
     DevelopmentSet IToolHost.Drafts => _main.Develop.Set;
 
     bool IToolHost.CanOpenProjects => false;
+
+    ProjectMemory? IToolHost.Memory => _main.Memory;
+
+    bool IToolHost.CanWriteProject => true;
+
+    ApplyResult IToolHost.ApplyDrafts()
+    {
+        ApplyResult result = _main.ApplyDraftsToProject();
+        Add(new ChatNoticeViewModel($"Claude wrote the drafts into {Path.GetFileName(result.Path)}. The file as it was is backed up at {result.Backup.Path} - ask Claude to restore it to undo."));
+        return result;
+    }
+
+    IReadOnlyList<ProjectBackup> IToolHost.ListBackups() => _main.ListBackups();
+
+    ProjectBackup IToolHost.RestoreBackup(ProjectBackup backup)
+    {
+        ProjectBackup undo = _main.RestoreBackup(backup);
+        Add(new ChatNoticeViewModel($"Claude put back the export from {backup.Taken:yyyy-MM-dd HH:mm:ss}. What was there is backed up at {undo.Path}."));
+        return undo;
+    }
+
+    void IToolHost.MemoryChanged(string summary) => Add(new ChatNoticeViewModel(summary));
 
     string? IToolHost.OpenProject(string path) => "Projects are opened from LogicControl's File menu.";
 

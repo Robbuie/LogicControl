@@ -32,7 +32,7 @@ public sealed class LogicTools(IToolHost host)
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
 
-    public IReadOnlyList<ToolDefinition> Definitions { get; } = BuildDefinitions(host.CanOpenProjects);
+    public IReadOnlyList<ToolDefinition> Definitions { get; } = BuildDefinitions(host.CanOpenProjects, host.Memory is not null, host.CanWriteProject);
 
     /// <summary>Runs a tool. Never throws: a bad input or a missing project is an error result the model can read and correct.</summary>
     public ToolResult Execute(string name, JsonElement input)
@@ -49,6 +49,7 @@ public sealed class LogicTools(IToolHost host)
                 "tag_references" => TagReferences(input),
                 "get_data_type" => GetDataType(input),
                 "list_findings" => ListFindings(input),
+                "list_alarms" => ListAlarms(input),
                 "list_communications" => ListCommunications(input),
                 "list_hardware" => ListHardware(input),
                 "instruction_help" => InstructionHelp(input),
@@ -63,6 +64,12 @@ public sealed class LogicTools(IToolHost host)
                 "compare_summary" => CompareSummary(input),
                 "compare_item" => CompareItem(input),
                 "read_other_routine" => ReadOtherRoutine(input),
+                "memory_read" => MemoryRead(input),
+                "memory_save" => MemorySave(input),
+                "memory_forget" => MemoryForget(input),
+                "apply_drafts_to_project" => ApplyDraftsToProject(),
+                "list_project_backups" => ListProjectBackups(),
+                "restore_project_backup" => RestoreProjectBackup(input),
                 _ => ToolResult.Fail($"There is no tool called '{name}'."),
             };
 
@@ -362,6 +369,69 @@ public sealed class LogicTools(IToolHost host)
         foreach (Finding f in findings.Take(200))
         {
             sb.AppendLine(CultureInfo.InvariantCulture, $"{f.Severity} {f.Rule} [{f.Category}] {f.Subject}: {f.Message}{(f.Location is { Length: > 0 } l ? " @ " + l : string.Empty)}");
+        }
+
+        return ToolResult.Ok(sb.ToString());
+    }
+
+    private ToolResult ListAlarms(JsonElement input)
+    {
+        ProjectAnalysis a = Analysis();
+        string? program = Optional(input, "program");
+        string? filter = Optional(input, "filter");
+        string? source = Optional(input, "source");
+
+        List<AlarmEntry> alarms = Reports.AlarmReport.Listed(a.Alarms.Entries)
+            .Where(e => program is null || e.Program.Equals(program, StringComparison.OrdinalIgnoreCase))
+            .Where(e => source is null
+                || (source.StartsWith("diag", StringComparison.OrdinalIgnoreCase) ? e.Source == AlarmSource.Diagnostic : e.Source == AlarmSource.Table))
+            .Where(e => filter is null
+                || string.Join(' ', e.Number.ToString(CultureInfo.InvariantCulture), e.Address, e.Text, e.Remedy, e.Category, e.Conditions, string.Join(' ', e.ResetBy))
+                    .Contains(filter, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (alarms.Count == 0)
+        {
+            return ToolResult.Ok(a.Alarms.Entries.Count == 0
+                ? "This project has no alarms LogicControl recognises: no AlarmActive table and no JSR(zZ999_Diagnostics,...,kAlarm[N],...) calls."
+                : "No alarms match.");
+        }
+
+        var sb = new StringBuilder();
+        foreach (IReadOnlyList<string> group in a.Alarms.IdenticalPrograms)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Identical alarms in: {string.Join(", ", group)}");
+        }
+
+        foreach (AlarmEntry e in alarms.Take(300))
+        {
+            sb.Append(CultureInfo.InvariantCulture, $"{e.Program} {e.SourceText} {e.Number} {e.Address} \"{e.Text ?? "(no text)"}\" {e.BehaviourText}");
+            if (e.Conditions is { Length: > 0 } c)
+            {
+                sb.Append(" when ").Append(c);
+            }
+
+            if (e.ResetBy.Count > 0)
+            {
+                sb.Append("; reset by ").Append(string.Join(", ", e.ResetBy));
+            }
+
+            if (e.Remedy is { Length: > 0 } r)
+            {
+                sb.Append("; remedy: ").Append(r);
+            }
+
+            if (e.Sites.Count > 0)
+            {
+                sb.Append(" @ ").Append(string.Join("; ", e.Sites.Select(x => x.Text)));
+            }
+
+            sb.AppendLine();
+        }
+
+        if (alarms.Count > 300)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"... and {alarms.Count - 300} more. Narrow with program, source or filter.");
         }
 
         return ToolResult.Ok(sb.ToString());
@@ -784,12 +854,179 @@ public sealed class LogicTools(IToolHost host)
         return v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().ToList() : throw new ArgumentException($"'{name}' must be an array.");
     }
 
+    // ------------------------------------------------------------------ memory
+
+    private ToolResult MemoryRead(JsonElement input)
+    {
+        (ProjectMemory memory, PlcProject project) = Memory();
+        string? program = Optional(input, "program");
+        IReadOnlyList<MemoryNote> notes = memory.NotesFor(project.Controller.Name, program);
+        if (notes.Count == 0)
+        {
+            return ToolResult.Ok($"Nothing remembered for {project.Controller.Name}{(program is null ? string.Empty : "/" + program)} yet.");
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine(CultureInfo.InvariantCulture, $"{notes.Count} note(s) for {project.Controller.Name}{(program is null ? string.Empty : $" (controller and {program})")}:");
+        foreach (MemoryNote note in notes.OrderBy(n => n.Program is null ? 0 : 1).ThenBy(n => n.Program, StringComparer.OrdinalIgnoreCase).ThenBy(n => n.Id))
+        {
+            sb.AppendLine(ProjectMemory.Line(note, project));
+        }
+
+        return ToolResult.Ok(sb.ToString());
+    }
+
+    private ToolResult MemorySave(JsonElement input)
+    {
+        (ProjectMemory memory, PlcProject project) = Memory();
+        string controller = project.Controller.Name;
+        string text = Required(input, "note");
+        string? program = Optional(input, "program");
+        if (program is not null && !project.Programs.Any(p => Same(p.Name, program)) && !project.AddOnInstructions.Any(a => Same(a.Name, program)))
+        {
+            return ToolResult.Fail($"{controller} has no program '{program}'. Omit program for a note about the whole controller.");
+        }
+
+        List<string> refersTo = !input.TryGetProperty("refers_to", out JsonElement r) || r.ValueKind == JsonValueKind.Null ? []
+            : r.ValueKind == JsonValueKind.String && r.GetString() is { } one && !one.TrimStart().StartsWith('[') ? [.. one.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)]
+            : Array(input, "refers_to").Select(e => e.ValueKind == JsonValueKind.String ? e.GetString() ?? string.Empty : e.ToString()).ToList();
+        MemoryAuthor author = Same(Optional(input, "source"), "user") ? MemoryAuthor.User : MemoryAuthor.Claude;
+
+        int? replaces = OptionalInt(input, "replaces");
+        if (replaces is int old && !memory.NotesFor(controller).Any(n => n.Id == old))
+        {
+            return ToolResult.Fail($"There is no note #{old} for {controller}; memory_read lists them.");
+        }
+
+        MemoryNote note = memory.Add(controller, program is null ? null : project.Programs.FirstOrDefault(p => Same(p.Name, program))?.Name ?? program, text, refersTo, author);
+        if (replaces is int gone && gone != note.Id)
+        {
+            memory.Remove(controller, gone);
+        }
+
+        string where = note.Program is null ? controller : $"{controller}/{note.Program}";
+        host.MemoryChanged(replaces is null ? $"Remembered for {where} (note #{note.Id}): {note.Text}" : $"Updated note #{replaces} for {where} (now #{note.Id}): {note.Text}");
+
+        var sb = new StringBuilder();
+        sb.Append(CultureInfo.InvariantCulture, $"Saved as note #{note.Id} for {where}{(replaces is null ? string.Empty : $", replacing #{replaces}")}. The user has been shown it.");
+        if (ProjectMemory.Missing(note, project) is { Count: > 0 } missing)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $" Not in this export: {string.Join(", ", missing)} - check the names.");
+        }
+
+        if (memory.LastError is { } error)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $" It could not be written to disk ({error}), so it lasts only until LogicControl closes - tell the user.");
+        }
+
+        return ToolResult.Ok(sb.ToString());
+    }
+
+    private ToolResult MemoryForget(JsonElement input)
+    {
+        (ProjectMemory memory, PlcProject project) = Memory();
+        int id = OptionalInt(input, "id") ?? throw new ArgumentException("'id' is required: the note's number from memory_read.");
+        MemoryNote? note = memory.NotesFor(project.Controller.Name).FirstOrDefault(n => n.Id == id);
+        if (note is null || !memory.Remove(project.Controller.Name, id))
+        {
+            return ToolResult.Fail($"There is no note #{id} for {project.Controller.Name}; memory_read lists them.");
+        }
+
+        host.MemoryChanged($"Forgot note #{id} for {project.Controller.Name}: {note.Text}");
+        return ToolResult.Ok($"Forgot note #{id}.");
+    }
+
+    private (ProjectMemory Memory, PlcProject Project) Memory()
+    {
+        ProjectMemory memory = host.Memory ?? throw new InvalidOperationException("This LogicControl does not keep notes.");
+        PlcProject project = host.Analysis?.Project
+            ?? throw new InvalidOperationException("No project is open. Notes are kept per controller, so they need the controller's export open.");
+        return (memory, project);
+    }
+
+    // ------------------------------------------------------------------ writing the export
+
+    private ToolResult ApplyDraftsToProject()
+    {
+        PlcProject project = Analysis().Project;
+        if (host.Drafts.IsEmpty)
+        {
+            return ToolResult.Fail("There are no drafts to write. Draft the change first.");
+        }
+
+        List<DraftIssue> errors = DraftChecker.Check(host.Drafts, project).Where(i => i.IsError).ToList();
+        if (errors.Count > 0)
+        {
+            return ToolResult.Fail("Fix these first - nothing was written:\n" + string.Join("\n", errors.Take(30).Select(e => $"  {e.Location}: {e.Message}")));
+        }
+
+        ApplyResult result;
+        try
+        {
+            result = host.ApplyDrafts();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or L5x.L5xFormatException or System.Xml.XmlException)
+        {
+            return ToolResult.Fail($"Nothing was written: {ex.Message}");
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Wrote the drafts into {Path.GetFileName(result.Path)} and reloaded it.");
+        sb.AppendLine(result.Report.ToString());
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Backup of the file as it was: {result.Backup.Path} (restore_project_backup undoes this).");
+        sb.AppendLine("Only the L5X file changed: the .ACD and the controller do not change until the engineer opens or imports it in Studio 5000 and downloads.");
+        return ToolResult.Ok(sb.ToString());
+    }
+
+    private ToolResult ListProjectBackups()
+    {
+        Analysis();
+        IReadOnlyList<ProjectBackup> backups = host.ListBackups();
+        if (backups.Count == 0)
+        {
+            return ToolResult.Ok("No backups of this export yet - one is taken every time drafts are written into it.");
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine("Newest first. number | taken | why | size");
+        for (int i = 0; i < Math.Min(backups.Count, 50); i++)
+        {
+            ProjectBackup b = backups[i];
+            sb.AppendLine(CultureInfo.InvariantCulture, $"{i + 1} | {b.Taken:yyyy-MM-dd HH:mm:ss} | {b.Reason} | {b.Bytes / 1024} KB");
+        }
+
+        return ToolResult.Ok(sb.ToString());
+    }
+
+    private ToolResult RestoreProjectBackup(JsonElement input)
+    {
+        Analysis();
+        int number = OptionalInt(input, "number") ?? throw new ArgumentException("'number' is required: 1 is the newest, from list_project_backups.");
+        IReadOnlyList<ProjectBackup> backups = host.ListBackups();
+        if (number < 1 || number > backups.Count)
+        {
+            return ToolResult.Fail($"There is no backup {number}; list_project_backups lists {backups.Count}.");
+        }
+
+        ProjectBackup undo;
+        try
+        {
+            undo = host.RestoreBackup(backups[number - 1]);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or L5x.L5xFormatException or System.Xml.XmlException)
+        {
+            return ToolResult.Fail($"Could not restore it: {ex.Message}");
+        }
+
+        return ToolResult.Ok($"Put back the export from {backups[number - 1].Taken:yyyy-MM-dd HH:mm:ss} and reloaded it. What was there before is itself backed up ({Path.GetFileName(undo.Path)}), so this can be undone the same way.");
+    }
+
     // ------------------------------------------------------------------ the table
 
-    /// <summary>The tool table as a host that can (or cannot) open projects would offer it.</summary>
-    public static IReadOnlyList<ToolDefinition> DefinitionsFor(bool canOpenProjects) => BuildDefinitions(canOpenProjects);
+    /// <summary>The tool table as a host that can (or cannot) open projects, and does (or does not) keep notes, would offer it.</summary>
+    public static IReadOnlyList<ToolDefinition> DefinitionsFor(bool canOpenProjects, bool hasMemory = true, bool canWriteProject = true) => BuildDefinitions(canOpenProjects, hasMemory, canWriteProject);
 
-    private static List<ToolDefinition> BuildDefinitions(bool canOpen)
+    private static List<ToolDefinition> BuildDefinitions(bool canOpen, bool hasMemory, bool canWrite)
     {
         var tools = new List<ToolDefinition>();
 
@@ -829,6 +1066,11 @@ public sealed class LogicTools(IToolHost host)
                 Schema(
                     ("severity", "string", "Error, Warning or Info", false),
                     ("subject", "string", "Text in the subject or location", false)), Writes: false),
+            new("list_alarms", "The project's alarms by its house conventions: the GUI alarm table (AlarmActive bits, number = word x 16 + bit, text in the bit description) and diagnostic calls (JSR zZ999_Diagnostics with kAlarm[N], text and remedy in the rung comment). Each with its text, behaviour (momentary, held until reset, latched, disabled, not driven), the conditions that raise it, what resets it, and the rung.",
+                Schema(
+                    ("program", "string", "Only this program", false),
+                    ("source", "string", "table or diagnostic", false),
+                    ("filter", "string", "Text in the alarm's number, text, remedy, conditions or reset", false)), Writes: false),
             new("list_communications", "How the controller talks to everything: owned I/O connections, produced/consumed tags, MSG instructions with their paths and the rungs that fire them, GSV status reads.",
                 Schema(("filter", "string", "Text in a module, tag, address or kind", false)), Writes: false),
             new("list_hardware", "The I/O tree: modules with catalog numbers, revisions, slots and IP addresses.",
@@ -881,6 +1123,37 @@ public sealed class LogicTools(IToolHost host)
                     ("from_rung", "integer", "First rung to return, default 0", false),
                     ("count", "integer", "How many rungs, default 200, max 500", false)), Writes: false),
         ]);
+
+        if (hasMemory)
+        {
+            tools.AddRange(
+            [
+                new("memory_read", "Notes remembered from earlier chats about the open controller: what programs and tags are for, site conventions, causes found, the engineer's preferences. Each with its number, scope, who wrote it, and a warning when what it refers to is gone from this export.",
+                    Schema(("program", "string", "Only the controller-wide notes and this program's; omit for all", false)), Writes: false),
+                new("memory_save", "Remember a short, durable fact about the open controller (or one of its programs) for future chats. The user is shown every note saved. Not for what the export already says, guesses, or details of this chat only.",
+                    Schema(
+                        ("note", "string", $"The fact, one or two sentences, at most {ProjectMemory.MaxNoteLength} characters", true),
+                        ("program", "string", "The program it is about; omit for the whole controller", false),
+                        ("refers_to", "array:string", "Tags, Program/Routine names or programs the note depends on, so it is flagged if they disappear", false),
+                        ("source", "string", "'user' when the user told you this, 'claude' when you worked it out (default)", false),
+                        ("replaces", "integer", "Number of a note this one corrects or supersedes; that note is forgotten", false)), Writes: true),
+                new("memory_forget", "Forget a remembered note by its number (from memory_read).",
+                    Schema(("id", "integer", "The note's number", true)), Writes: true),
+            ]);
+        }
+
+        if (canWrite)
+        {
+            tools.AddRange(
+            [
+                new("apply_drafts_to_project", "Write every draft in the Develop tab into the open L5X export itself and reload it. A checked backup of the file is taken first; refused if any draft has a checker error, if it would change a safety program, or if the file is on a network location. Changes the L5X file only - never the .ACD or a controller.",
+                    Schema(), Writes: true),
+                new("list_project_backups", "Backups of the open export, newest first, each taken before LogicControl wrote into it.",
+                    Schema(), Writes: false),
+                new("restore_project_backup", "Put a backup back over the open export and reload it. What is there now is backed up first, so a restore can be undone.",
+                    Schema(("number", "integer", "1 is the newest, as list_project_backups numbers them", true)), Writes: true),
+            ]);
+        }
 
         if (canOpen)
         {
@@ -939,6 +1212,26 @@ public interface IToolHost
     /// <summary>Opens the other export to compare with; returns why not, or null.</summary>
     string? OpenComparison(string path) => "Comparisons are opened from the Compare tab.";
 
+    /// <summary>Whether this host can write drafts into the open export (the apply and backup tools are offered only then).</summary>
+    bool CanWriteProject => false;
+
+    /// <summary>Writes every draft into the open export - backup first, see <see cref="ProjectWriter"/> - and reloads it. Throws <see cref="InvalidOperationException"/> with the reason when it cannot.</summary>
+    ApplyResult ApplyDrafts() => throw new InvalidOperationException("This LogicControl does not write into the open export.");
+
+    /// <summary>Backups of the open export, newest first.</summary>
+    IReadOnlyList<ProjectBackup> ListBackups() => [];
+
+    /// <summary>Puts <paramref name="backup"/> back over the open export and reloads it; returns the backup of what was replaced.</summary>
+    ProjectBackup RestoreBackup(ProjectBackup backup) => throw new InvalidOperationException("This LogicControl does not write into the open export.");
+
+    /// <summary>The notes kept between chats, or null where there are none (the memory_* tools are then not offered).</summary>
+    ProjectMemory? Memory => null;
+
+    /// <summary>Called after a memory tool saved or forgot a note, with a line to show the user.</summary>
+    void MemoryChanged(string summary)
+    {
+    }
+
     /// <summary>
     /// Called after a tool changed the drafts, so the Develop tab can refresh and save.
     /// <paramref name="summary"/> says what the tool did - it becomes the revision's label.
@@ -946,7 +1239,7 @@ public interface IToolHost
     void DraftsChanged(string summary);
 }
 
-/// <summary>A tool: name, what it is for, its input schema, and whether it changes the drafts.</summary>
+/// <summary>A tool: name, what it is for, its input schema, and whether it changes anything (the drafts, or the notes it remembers).</summary>
 public sealed record ToolDefinition(string Name, string Description, JsonObject InputSchema, bool Writes);
 
 /// <summary>A tool's answer. <see cref="IsError"/> goes back to the model as is_error so it corrects itself.</summary>

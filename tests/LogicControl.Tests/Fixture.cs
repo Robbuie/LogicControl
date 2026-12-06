@@ -13,7 +13,12 @@ internal static class Fixture
 
     private static readonly Lazy<ProjectAnalysis> RobotAnalysis = new(() => ProjectAnalysis.Open(PathOf("RobotCell.L5X")));
 
+    private static readonly Lazy<ProjectAnalysis> AlarmAnalysis = new(() => ProjectAnalysis.Open(PathOf("AlarmCell.L5X")));
+
     public static PlcProject Line3 => Line3Project.Value;
+
+    /// <summary>A paint cell's alarm table and diagnostic calls, for the alarm list.</summary>
+    public static ProjectAnalysis AlarmCellAnalysed => AlarmAnalysis.Value;
 
     /// <summary>The robot cell controller Line3 talks to - opened beside it for the system view.</summary>
     public static ProjectAnalysis RobotCellAnalysed => RobotAnalysis.Value;

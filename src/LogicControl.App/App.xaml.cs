@@ -83,7 +83,9 @@ public partial class App : Application
                 ConfiguredPath = preferences.ClaudeCodePath,
             },
             recent: new RecentFiles(RecentFiles.DefaultPath),
-            accepted: new AcceptedFindings(AcceptedFindings.DefaultPath));
+            accepted: new AcceptedFindings(AcceptedFindings.DefaultPath),
+            memory: new Core.Assistant.ProjectMemory(Core.Assistant.ProjectMemory.DefaultFolder),
+            backups: new Core.Authoring.ProjectBackups(Core.Authoring.ProjectBackups.DefaultFolder));
         viewModel.Assistant.ClaudeCodePathChanged += (_, _) =>
         {
             preferences.ClaudeCodePath = viewModel.Assistant.ClaudeCodeConfiguredPath;
@@ -188,7 +190,8 @@ public partial class App : Application
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "LogicControl", "Claude drafts" + Core.Authoring.DevelopmentSet.FileExtension);
 
         var log = new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true };
-        var host = new Core.Assistant.FileToolHost(drafts, log);
+        var host = new Core.Assistant.FileToolHost(
+            drafts, log, new Core.Assistant.ProjectMemory(Core.Assistant.ProjectMemory.DefaultFolder), new Core.Authoring.ProjectBackups(Core.Authoring.ProjectBackups.DefaultFolder));
 
         string? project = args.FirstOrDefault(a => a.EndsWith(".l5x", StringComparison.OrdinalIgnoreCase) && File.Exists(a));
         if (project is not null && host.OpenProject(project) is { } problem)

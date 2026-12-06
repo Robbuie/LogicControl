@@ -23,6 +23,12 @@ public sealed record TagInfo
 
     public string? Description { get; init; }
 
+    /// <summary>
+    /// Descriptions of the tag's elements, bits and members (Studio 5000's per-operand comments),
+    /// keyed like <c>[2].1</c> or <c>.Run</c>. Where an alarm table keeps its alarm texts.
+    /// </summary>
+    public OperandComments Comments { get; init; } = OperandComments.Empty;
+
     /// <summary>Read/Write, Read Only or None.</summary>
     public string? ExternalAccess { get; init; }
 

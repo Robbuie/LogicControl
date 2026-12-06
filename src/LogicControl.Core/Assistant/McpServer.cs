@@ -184,12 +184,18 @@ public sealed class McpServer
 public sealed class FileToolHost : IToolHost
 {
     private readonly TextWriter _log;
+    private readonly ProjectBackups? _backups;
+    private string? _projectPath;
 
-    public FileToolHost(string draftsPath, TextWriter log)
+    /// <param name="memory">The notes kept between chats - the same folder the app uses, so what Claude learns in VS Code the panel knows too. Null offers no memory tools.</param>
+    /// <param name="backups">Where backups go before drafts are written into the open export. Null: the write tools are not offered.</param>
+    public FileToolHost(string draftsPath, TextWriter log, ProjectMemory? memory = null, ProjectBackups? backups = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(draftsPath);
         DraftsPath = draftsPath;
         _log = log;
+        Memory = memory;
+        _backups = backups;
         Drafts = File.Exists(draftsPath) ? DevelopmentSet.Load(draftsPath) : new DevelopmentSet();
 
         // A baseline, so the first change Claude makes is recorded as that change alone.
@@ -218,6 +224,41 @@ public sealed class FileToolHost : IToolHost
 
     public DevelopmentSet Drafts { get; }
 
+    public ProjectMemory? Memory { get; }
+
+    public void MemoryChanged(string summary) => _log.WriteLine(summary);
+
+    public bool CanWriteProject => _backups is not null;
+
+    public ApplyResult ApplyDrafts()
+    {
+        if (_backups is null || _projectPath is null)
+        {
+            throw new InvalidOperationException("Open a whole-controller export first (open_project).");
+        }
+
+        ApplyResult result = ProjectWriter.Apply(_projectPath, Drafts, _backups);
+        Analysis = ProjectAnalysis.Open(_projectPath);
+        _log.WriteLine($"Wrote drafts into {_projectPath}; backup {result.Backup.Path}.");
+        return result;
+    }
+
+    public IReadOnlyList<ProjectBackup> ListBackups() =>
+        _backups is not null && _projectPath is not null ? _backups.List(_projectPath) : [];
+
+    public ProjectBackup RestoreBackup(ProjectBackup backup)
+    {
+        if (_backups is null || _projectPath is null)
+        {
+            throw new InvalidOperationException("Open a whole-controller export first (open_project).");
+        }
+
+        ProjectBackup undo = _backups.Restore(_projectPath, backup);
+        Analysis = ProjectAnalysis.Open(_projectPath);
+        _log.WriteLine($"Restored {backup.Path} over {_projectPath}.");
+        return undo;
+    }
+
     public bool CanOpenProjects => true;
 
     public string? OpenProject(string path)
@@ -225,6 +266,7 @@ public sealed class FileToolHost : IToolHost
         try
         {
             Analysis = ProjectAnalysis.Open(path);
+            _projectPath = path;
             if (Drafts.IsEmpty)
             {
                 Drafts.ControllerName = Analysis.Project.Controller.Name;
