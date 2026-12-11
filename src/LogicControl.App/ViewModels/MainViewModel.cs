@@ -85,6 +85,11 @@ public sealed class MainViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(ShowWorkspace));
                 OnPropertyChanged(nameof(IsEmpty));
+
+                // Showing or hiding a pane asks for the layout with or without it, so a
+                // maximized pane goes back first - otherwise the toggle would change nothing
+                // that can be seen.
+                MaximizedPane = WorkspacePane.None;
             }
         };
 
@@ -466,7 +471,60 @@ public sealed class MainViewModel : ObservableObject
     public bool ShowNavigator
     {
         get => _showNavigator;
-        set => SetProperty(ref _showNavigator, value);
+        set
+        {
+            if (SetProperty(ref _showNavigator, value))
+            {
+                // As for the Claude panel: showing or hiding it restores the normal layout.
+                MaximizedPane = WorkspacePane.None;
+            }
+        }
+    }
+
+    private WorkspacePane _maximizedPane;
+
+    /// <summary>
+    /// The pane that fills the whole workspace, or <see cref="WorkspacePane.None"/> for the normal
+    /// layout. A view state only: the widths the panes had are kept by the window, untouched, so
+    /// restoring brings back exactly the layout there was.
+    /// </summary>
+    public WorkspacePane MaximizedPane
+    {
+        get => _maximizedPane;
+        set
+        {
+            if (SetProperty(ref _maximizedPane, value))
+            {
+                OnPropertyChanged(nameof(IsPaneMaximized));
+            }
+        }
+    }
+
+    /// <summary>Some pane fills the workspace - the toolbar's Restore button shows.</summary>
+    public bool IsPaneMaximized => _maximizedPane != WorkspacePane.None;
+
+    /// <summary>
+    /// Maximizes a pane, or restores the layout when that pane is already maximized. A hidden
+    /// pane is shown first, so asking to maximize it never maximizes nothing.
+    /// </summary>
+    public void ToggleMaximized(WorkspacePane pane)
+    {
+        if (pane == WorkspacePane.None || _maximizedPane == pane)
+        {
+            MaximizedPane = WorkspacePane.None;
+            return;
+        }
+
+        if (pane == WorkspacePane.Organizer)
+        {
+            ShowNavigator = true;
+        }
+        else if (pane == WorkspacePane.Assistant)
+        {
+            Assistant.IsOpen = true;
+        }
+
+        MaximizedPane = pane;
     }
 
     /// <summary>The drawn view is on screen: ladder chosen and the open routine is ladder.</summary>

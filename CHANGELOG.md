@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.1 - maximize a pane
+
+- **Maximize a pane** to the whole workspace and put the layout back: the tabs, the Controller
+  Organizer or the Claude panel. Ctrl+Shift+M maximizes the pane you are working in (or restores);
+  double-click a tab or a side pane's title; the maximize button in each side pane's header or the
+  toolbar's Maximize/Restore; or View > Maximize pane. The other panes keep the widths they were
+  dragged to. Showing or hiding the organizer or Claude restores the layout first.
+
 ## 0.7.0 - alarms, memory, and writing the open project
 
 - **Alarms tab** (View > Alarms): every alarm the project raises, read from its house conventions

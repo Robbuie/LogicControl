@@ -68,6 +68,8 @@ public partial class MainWindow : Window
             }
         }), Key.N, ModifierKeys.Control | ModifierKeys.Shift));
 
+        InputBindings.Add(new KeyBinding(new RelayKey(MaximizeFocusedPane), Key.M, ModifierKeys.Control | ModifierKeys.Shift));
+
         DataContextChanged += OnDataContextChanged;
         Closing += OnClosing;
 
@@ -524,6 +526,7 @@ public partial class MainWindow : Window
             vm.LineFocusRequested += OnLineFocusRequested;
             SizeNavigator(vm.ShowNavigator);
             SizeAssistant(vm.Assistant.IsOpen);
+            ApplyMaximized(vm.MaximizedPane);
         }
     }
 
@@ -568,7 +571,179 @@ public partial class MainWindow : Window
         {
             SizeNavigator(vm.ShowNavigator);
         }
+        else if (e.PropertyName == nameof(MainViewModel.MaximizedPane) && sender is MainViewModel main)
+        {
+            ApplyMaximized(main.MaximizedPane);
+        }
     }
+
+    // ------------------------------------------------------------------ maximizing a pane
+
+    /// <summary>
+    /// Lets one card fill the workspace. The card spans all five columns on top of the others,
+    /// which are hidden (not collapsed) - so no column width changes, and restoring puts back
+    /// exactly the widths the organizer and the Claude panel were dragged to.
+    /// </summary>
+    private void ApplyMaximized(WorkspacePane pane)
+    {
+        bool any = pane != WorkspacePane.None;
+        (FrameworkElement Card, int Column, WorkspacePane Pane)[] cards =
+        [
+            (NavigatorCard, 0, WorkspacePane.Organizer),
+            (TabsCard, 2, WorkspacePane.Tabs),
+            (AssistantCard, 4, WorkspacePane.Assistant),
+        ];
+
+        FrameworkElement? maximized = null;
+        bool focusWasHidden = false;
+        foreach ((FrameworkElement card, int column, WorkspacePane which) in cards)
+        {
+            bool isMax = which == pane;
+            Grid.SetColumn(card, isMax ? 0 : column);
+            Grid.SetColumnSpan(card, isMax ? Workspace.ColumnDefinitions.Count : 1);
+            Panel.SetZIndex(card, isMax ? 1 : 0);
+            if (isMax)
+            {
+                maximized = card;
+            }
+
+            if (any && !isMax)
+            {
+                focusWasHidden |= card.IsKeyboardFocusWithin;
+            }
+
+            HideOrRestore(card, any && !isMax);
+        }
+
+        HideOrRestore(NavigatorSplitter, any);
+        HideOrRestore(AssistantSplitter, any);
+
+        // Keys typed after maximizing must not go to a pane that can no longer be seen.
+        if (focusWasHidden && maximized is not null)
+        {
+            Dispatcher.InvokeAsync(() => maximized.MoveFocus(new TraversalRequest(FocusNavigationDirection.First)),
+                DispatcherPriority.Input);
+        }
+
+        const string Maximize = "\uE740";
+        const string Restore = "\uE73F";
+        OrganizerMaximizeGlyph.Text = pane == WorkspacePane.Organizer ? Restore : Maximize;
+        OrganizerMaximize.ToolTip = pane == WorkspacePane.Organizer
+            ? "Restore the layout (Ctrl+Shift+M)"
+            : "Maximize the Controller Organizer (double-click its title does the same)";
+        AssistantMaximizeGlyph.Text = pane == WorkspacePane.Assistant ? Restore : Maximize;
+        AssistantMaximize.ToolTip = pane == WorkspacePane.Assistant
+            ? "Restore the layout (Ctrl+Shift+M)"
+            : "Maximize the chat (double-click its title does the same)";
+        MaximizeButtonGlyph.Text = any ? Restore : Maximize;
+        MaximizeButtonLabel.Text = any ? "Restore" : "Maximize";
+        MaximizeButton.ToolTip = any
+            ? "Put the panes back as they were (Ctrl+Shift+M)"
+            : "Maximize the tabs to the whole window (Ctrl+Shift+M). Double-click a tab to do the same.";
+    }
+
+    /// <summary>
+    /// Hides an element over its Visibility binding, or gives the binding its say again. The
+    /// cards' and splitters' visibility is bound to whether they are shown at all; maximizing
+    /// must not break that binding.
+    /// </summary>
+    private static void HideOrRestore(FrameworkElement element, bool hide)
+    {
+        if (hide)
+        {
+            element.SetCurrentValue(VisibilityProperty, Visibility.Hidden);
+        }
+        else if (BindingOperations.GetBindingExpression(element, VisibilityProperty) is { } binding)
+        {
+            binding.UpdateTarget();
+        }
+        else
+        {
+            element.SetCurrentValue(VisibilityProperty, Visibility.Visible);
+        }
+    }
+
+    /// <summary>The pane the keyboard is in - the tabs when it is in neither side pane.</summary>
+    private WorkspacePane FocusedPane() =>
+        NavigatorCard.IsKeyboardFocusWithin ? WorkspacePane.Organizer
+        : AssistantCard.IsKeyboardFocusWithin ? WorkspacePane.Assistant
+        : WorkspacePane.Tabs;
+
+    /// <summary>Ctrl+Shift+M: maximize the pane being worked in, or restore when one is maximized.</summary>
+    private void MaximizeFocusedPane()
+    {
+        if (ViewModel is { ShowWorkspace: true } vm)
+        {
+            vm.ToggleMaximized(vm.IsPaneMaximized ? vm.MaximizedPane : FocusedPane());
+        }
+    }
+
+    private void OnMaximizeFocusedPane(object sender, RoutedEventArgs e) => MaximizeFocusedPane();
+
+    /// <summary>A maximize button or menu item: its Tag names the pane (None restores).</summary>
+    private void OnMaximizePane(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is { } vm && sender is FrameworkElement { Tag: string tag } && Enum.TryParse(tag, out WorkspacePane pane))
+        {
+            if (pane == WorkspacePane.None)
+            {
+                vm.MaximizedPane = WorkspacePane.None;
+            }
+            else
+            {
+                vm.ToggleMaximized(pane);
+            }
+        }
+    }
+
+    /// <summary>The toolbar button: maximizes the tabs, or restores whatever is maximized.</summary>
+    private void OnToolbarMaximize(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is { } vm)
+        {
+            vm.ToggleMaximized(vm.IsPaneMaximized ? vm.MaximizedPane : WorkspacePane.Tabs);
+        }
+    }
+
+    /// <summary>Double-clicking a side pane's title maximizes it, or restores it.</summary>
+    private void OnPaneHeaderMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount == 2 && ViewModel is { } vm && sender is FrameworkElement { Tag: string tag }
+            && Enum.TryParse(tag, out WorkspacePane pane))
+        {
+            vm.ToggleMaximized(pane);
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>
+    /// Double-clicking a tab's header maximizes the tabs, as in Visual Studio. Only the header: a
+    /// double-click in a tab's content (a grid row, a rung) means what it means there.
+    /// </summary>
+    private void OnTabsDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.Handled || ViewModel is not { } vm || e.ChangedButton != MouseButton.Left)
+        {
+            return;
+        }
+
+        // A tab's content is drawn by the TabControl's presenter, not inside the TabItem, so a
+        // TabItem above the clicked element means its header was clicked.
+        for (DependencyObject? at = e.OriginalSource as DependencyObject; at is not null && at != Tabs; at = ParentOf(at))
+        {
+            if (at is TabItem)
+            {
+                vm.ToggleMaximized(WorkspacePane.Tabs);
+                e.Handled = true;
+                return;
+            }
+        }
+    }
+
+    private static DependencyObject? ParentOf(DependencyObject child) =>
+        child is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D
+            ? System.Windows.Media.VisualTreeHelper.GetParent(child)
+            : LogicalTreeHelper.GetParent(child);
 
     private void OnHideNavigator(object sender, RoutedEventArgs e)
     {

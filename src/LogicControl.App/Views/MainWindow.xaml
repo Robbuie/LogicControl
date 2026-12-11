@@ -312,6 +312,17 @@
         <MenuItem Header="Controller _Organizer" IsCheckable="True" IsChecked="{Binding ShowNavigator, Mode=TwoWay}" InputGestureText="Ctrl+Shift+N"
                   ToolTip="Show or hide the project tree on the left" />
         <MenuItem Header="Claude assista_nt" IsCheckable="True" IsChecked="{Binding Assistant.IsOpen, Mode=TwoWay}" InputGestureText="Ctrl+Shift+A" />
+        <!-- One pane fills the workspace; the others keep their widths for when the layout comes back. -->
+        <MenuItem Header="Ma_ximize pane">
+          <MenuItem Header="_Pane with focus" Click="OnMaximizeFocusedPane" InputGestureText="Ctrl+Shift+M"
+                    ToolTip="Maximize the pane you are working in, or restore the layout if a pane is maximized" />
+          <Separator />
+          <MenuItem Header="_Tabs" Click="OnMaximizePane" Tag="Tabs" />
+          <MenuItem Header="Controller _Organizer" Click="OnMaximizePane" Tag="Organizer" />
+          <MenuItem Header="_Claude" Click="OnMaximizePane" Tag="Assistant" />
+          <Separator />
+          <MenuItem Header="_Restore layout" Click="OnMaximizePane" Tag="None" IsEnabled="{Binding IsPaneMaximized}" />
+        </MenuItem>
         <!-- The same three axes as Redline PDF, the DWG viewer, File Manager and NetControl. -->
         <MenuItem Header="_Appearance..." Click="OnAppearance"
                   ToolTip="Theme, accent colour and density. Applied as you choose, saved when you press OK." />
@@ -511,6 +522,17 @@
         </ToggleButton.Template>
       </ToggleButton>
 
+      <!-- Maximize the tabs, or restore the layout when any pane is maximized. Its glyph and tip are
+           set from code-behind with the rest of the maximize state (ApplyMaximized). -->
+      <Button x:Name="MaximizeButton" DockPanel.Dock="Right" Style="{StaticResource ToolButton}" Click="OnToolbarMaximize" Margin="10,0,0,0"
+              Visibility="{Binding ShowWorkspace, Converter={StaticResource BoolToVisible}}"
+              ToolTip="Maximize the tabs to the whole window (Ctrl+Shift+M). Double-click a tab to do the same.">
+        <StackPanel Orientation="Horizontal">
+          <TextBlock x:Name="MaximizeButtonGlyph" Style="{StaticResource Glyph}" FontSize="12" Text="&#xE740;" Margin="0,0,6,0" />
+          <TextBlock x:Name="MaximizeButtonLabel" Text="Maximize" VerticalAlignment="Center" />
+        </StackPanel>
+      </Button>
+
       <!-- What is open, at the far right. -->
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
                   Visibility="{Binding HasProject, Converter={StaticResource BoolToVisible}}">
@@ -575,10 +597,15 @@
       <Border x:Name="NavigatorCard" Grid.Column="0" Style="{StaticResource Card}" Padding="6,10,6,6"
               Visibility="{Binding ShowNavigator, Converter={StaticResource BoolToVisible}}" SizeChanged="OnSideColumnSizeChanged">
         <DockPanel>
-          <DockPanel DockPanel.Dock="Top" Margin="6,0,0,8">
+          <DockPanel DockPanel.Dock="Top" Margin="6,0,0,8" Background="Transparent" MouseLeftButtonDown="OnPaneHeaderMouseDown" Tag="Organizer">
             <Button DockPanel.Dock="Right" Style="{StaticResource ToolButton}" Click="OnHideNavigator" Padding="6,0" Margin="0"
                     Height="20" VerticalAlignment="Center" ToolTip="Hide the Controller Organizer (Ctrl+Shift+N)">
               <TextBlock Style="{StaticResource Glyph}" FontSize="10" Text="&#xE76B;" />
+            </Button>
+            <Button x:Name="OrganizerMaximize" DockPanel.Dock="Right" Style="{StaticResource ToolButton}" Click="OnMaximizePane" Tag="Organizer"
+                    Padding="6,0" Margin="0,0,2,0" Height="20" VerticalAlignment="Center"
+                    ToolTip="Maximize the Controller Organizer (double-click its title does the same)">
+              <TextBlock x:Name="OrganizerMaximizeGlyph" Style="{StaticResource Glyph}" FontSize="10" Text="&#xE740;" />
             </Button>
             <TextBlock Style="{StaticResource PanelHead}" Text="CONTROLLER ORGANIZER" VerticalAlignment="Center" />
           </DockPanel>
@@ -586,12 +613,12 @@
         </DockPanel>
       </Border>
 
-      <GridSplitter Grid.Column="1" Style="{StaticResource ColumnSplitter}"
+      <GridSplitter x:Name="NavigatorSplitter" Grid.Column="1" Style="{StaticResource ColumnSplitter}"
                     Visibility="{Binding ShowNavigator, Converter={StaticResource BoolToVisible}}" />
 
       <!-- Tabs -->
-      <Border Grid.Column="2" Style="{StaticResource Card}" Padding="0">
-        <TabControl x:Name="Tabs" SelectedIndex="{Binding SelectedTab, Mode=TwoWay}" Margin="6,4,6,6">
+      <Border x:Name="TabsCard" Grid.Column="2" Style="{StaticResource Card}" Padding="0">
+        <TabControl x:Name="Tabs" SelectedIndex="{Binding SelectedTab, Mode=TwoWay}" Margin="6,4,6,6" MouseDoubleClick="OnTabsDoubleClick">
 
           <!-- ======================================================== overview -->
           <TabItem Header="Overview">
@@ -2184,16 +2211,20 @@
       <!-- The assistant: a chat with Claude that reads the open project through LogicControl's
            tools and writes drafts into the Develop tab. Docked right like the Claude panel in VS
            Code; the column's width is set from code-behind when it opens and closes. -->
-      <GridSplitter Grid.Column="3" Style="{StaticResource ColumnSplitter}"
+      <GridSplitter x:Name="AssistantSplitter" Grid.Column="3" Style="{StaticResource ColumnSplitter}"
                     Visibility="{Binding Assistant.IsOpen, Converter={StaticResource BoolToVisible}}" />
 
-      <Border Grid.Column="4" Style="{StaticResource Card}" Padding="0" DataContext="{Binding Assistant}"
+      <Border x:Name="AssistantCard" Grid.Column="4" Style="{StaticResource Card}" Padding="0" DataContext="{Binding Assistant}"
               Visibility="{Binding IsOpen, Converter={StaticResource BoolToVisible}}" SizeChanged="OnSideColumnSizeChanged">
         <DockPanel>
           <!-- Header -->
-          <DockPanel DockPanel.Dock="Top" Margin="12,10,8,8">
+          <DockPanel DockPanel.Dock="Top" Margin="12,10,8,8" Background="Transparent" MouseLeftButtonDown="OnPaneHeaderMouseDown" Tag="Assistant">
             <Button DockPanel.Dock="Right" Style="{StaticResource ToolButton}" Command="{Binding ToggleCommand}" ToolTip="Close (Ctrl+Shift+A)">
               <TextBlock Style="{StaticResource Glyph}" FontSize="10" Text="&#xE8BB;" />
+            </Button>
+            <Button x:Name="AssistantMaximize" DockPanel.Dock="Right" Style="{StaticResource ToolButton}" Click="OnMaximizePane" Tag="Assistant"
+                    ToolTip="Maximize the chat (double-click its title does the same)">
+              <TextBlock x:Name="AssistantMaximizeGlyph" Style="{StaticResource Glyph}" FontSize="11" Text="&#xE740;" />
             </Button>
             <Button DockPanel.Dock="Right" Style="{StaticResource ToolButton}" Command="{Binding NewChatCommand}" ToolTip="New chat">
               <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="&#xE710;" />
