@@ -1123,6 +1123,37 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>File > Open folder for Claude: a folder of exports, a subfolder per line, that Claude can read beside the open project.</summary>
+    private void OnOpenWorkspaceFolder(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm)
+        {
+            return;
+        }
+
+        string start = vm.WorkspaceFolder ?? Path.GetDirectoryName(Path.GetDirectoryName(vm.FilePath ?? string.Empty) ?? string.Empty) ?? string.Empty;
+        var dialog = new OpenFolderDialog
+        {
+            Title = "Choose a folder of exports for Claude - a subfolder per line, an export per zone",
+            InitialDirectory = Directory.Exists(start) ? start : string.Empty,
+        };
+
+        if (dialog.ShowDialog(this) == true)
+        {
+            vm.WorkspaceFolder = dialog.FolderName;
+            vm.RefreshWorkspaceFolder();
+            vm.Assistant.IsOpen = true;
+        }
+    }
+
+    private void OnCloseWorkspaceFolder(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is { } vm)
+        {
+            vm.WorkspaceFolder = null;
+        }
+    }
+
     private void OnDevelopExport(object sender, RoutedEventArgs e)
     {
         if (Develop is not { CanExport: true } d)

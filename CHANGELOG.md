@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.0 - a folder of exports for Claude
+
+- **Open folder for Claude** (File menu, or Folder... in the Claude panel): a folder of L5X
+  exports Claude can read beside the open project, like a folder opened in VS Code. Each subfolder
+  is a line and each export in it a zone controller; a line can have more zones than another.
+- Claude's read tools (project_overview, read_routine, find_tags, tag_references, list_alarms ...)
+  take `export` to read any of them, and the System view's controllers too. New tools:
+  **list_exports**; **compare_exports** - any two exports; **compare_lines** - one line against
+  another, zone by zone, pairing the zones by name (or as told) and listing zones with no partner;
+  **search_exports** - text or a tag across every export or one line.
+- Read only: exports are read when Claude first asks for them and kept until the file changes;
+  drafts still go into the open project alone. The folder is remembered between runs.
+
 ## 0.7.2 - recent chats
 
 - **Recent chats** in the Claude panel: the clock button beside New chat (or Claude > Recent chats)

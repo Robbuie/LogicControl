@@ -372,6 +372,55 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>The Claude panel's past chats, to pick one up again. In memory only unless the app gives it a folder.</summary>
     public ChatHistory Chats { get; }
 
+    /// <summary>
+    /// The folder of exports Claude can read beside the open project, like a folder opened in VS Code:
+    /// a subfolder per line, an export per zone controller. Read only.
+    /// </summary>
+    public ExportWorkspace Workspace { get; } = new();
+
+    /// <summary>The workspace folder, or null. Setting it raises <see cref="WorkspaceFolderChanged"/> so the window can remember it.</summary>
+    public string? WorkspaceFolder
+    {
+        get => Workspace.Folder;
+        set
+        {
+            string? before = Workspace.Folder;
+            Workspace.Folder = value is { Length: > 0 } && Directory.Exists(value) ? value : null;
+            if (!string.Equals(before, Workspace.Folder, StringComparison.OrdinalIgnoreCase))
+            {
+                OnPropertyChanged(nameof(WorkspaceFolder));
+                OnPropertyChanged(nameof(HasWorkspaceFolder));
+                RefreshWorkspaceFolder();
+                WorkspaceFolderChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
+
+    public bool HasWorkspaceFolder => Workspace.Folder is not null;
+
+    /// <summary>The Claude panel's line about the folder: which, and how many lines and exports.</summary>
+    public string WorkspaceFolderText { get; private set; } = "No folder - Claude reads the open project (and a comparison) only.";
+
+    /// <summary>Counts the folder's exports again for <see cref="WorkspaceFolderText"/>.</summary>
+    public void RefreshWorkspaceFolder()
+    {
+        if (Workspace.Folder is not { } folder)
+        {
+            WorkspaceFolderText = "No folder - Claude reads the open project (and a comparison) only.";
+        }
+        else
+        {
+            IReadOnlyList<WorkspaceExport> exports = Workspace.Exports();
+            int lines = exports.Select(x => x.Line).Where(l => l.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            WorkspaceFolderText = $"Folder {Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar))}: {exports.Count}{(Workspace.Truncated ? "+" : string.Empty)} export(s)"
+                + (lines > 0 ? $" in {lines} line(s)" : string.Empty);
+        }
+
+        OnPropertyChanged(nameof(WorkspaceFolderText));
+    }
+
+    public event EventHandler? WorkspaceFolderChanged;
+
     private bool _showAccepted;
 
     /// <summary>Accepted findings are left out of the list unless this is on.</summary>

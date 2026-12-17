@@ -98,6 +98,12 @@ public partial class App : Application
             preferences.Save();
         };
         viewModel.Assistant.IsOpen = preferences.Open;
+        viewModel.WorkspaceFolder = preferences.WorkspaceFolder;
+        viewModel.WorkspaceFolderChanged += (_, _) =>
+        {
+            preferences.WorkspaceFolder = viewModel.WorkspaceFolder;
+            preferences.Save();
+        };
         viewModel.Assistant.ModelChanged += (_, _) =>
         {
             preferences.Model = viewModel.Assistant.Model;

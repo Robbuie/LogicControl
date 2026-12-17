@@ -55,7 +55,8 @@ src/LogicControl.Core/        engine - MUST NOT reference any UI assembly
                               AlarmReport (File > Export alarm list)
     Assistant/                LogicTools (the AI's tool table), ClaudeClient (Messages API, SSE),
                               ConversationSession (tool-use loop), AssistantPrompt, McpServer,
-                              ChatHistory (the panel's saved chats)
+                              ChatHistory (the panel's saved chats), ExportWorkspace + LogicTools.Exports.cs
+                              (a folder of exports: export= on read tools, compare_exports/lines, search_exports)
     Diagnostics/              rolling trace log, ported from NetControl
 src/LogicControl.App/         WPF shell
     Appearance/               NetControl's design system + this app's additions (bottom of Controls.xaml)
@@ -129,6 +130,13 @@ installer/                    Inno Setup script; tools/publish.ps1 builds exe + 
   %LOCALAPPDATA%\LogicControl\memory, and they never reach the project or a controller.
   Notes are keyed by controller name, and program notes by controller + program (every controller
   has a MainProgram).
+- **Claude reads more than the open project, never writes it.** The workspace folder (File > Open
+  folder for Claude, remembered in assistant.json) is read only: a subfolder per line, an export per
+  zone controller, listed from the start of each file and analysed when first asked for
+  (ExportWorkspace, cached until the file changes). Read tools take `export` (Line/Controller, a
+  controller or file name; ambiguous names fail with the choices), compare_lines pairs zones by
+  name (LogicTools.PairByName - check its report, pass pairs when names do not line up). Drafts,
+  apply and memory stay on the open project. The System view's controllers are readable too.
 - **Chats are saved so they can be picked up again** (ChatHistory, the panel's clock button and
   the "Pick up where you left off" card). After every turn and when the window closes, the chat on
   screen goes to `%LOCALAPPDATA%\LogicControl\chats\<id>.json` (transcript + what the back end

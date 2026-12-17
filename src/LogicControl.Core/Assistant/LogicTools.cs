@@ -25,12 +25,15 @@ namespace LogicControl.Core.Assistant;
 /// because that is what a model reads best and it costs a third of the tokens; every answer is
 /// capped so one careless "list everything" cannot fill the context.</para>
 /// </summary>
-public sealed class LogicTools(IToolHost host)
+public sealed partial class LogicTools(IToolHost host)
 {
     /// <summary>Longest answer a tool returns. Past this it says what it left out and how to narrow it.</summary>
     public const int MaxResultChars = 24_000;
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+
+    /// <summary>The host, as the other part of this class (LogicTools.Exports.cs) uses it.</summary>
+    private IToolHost Host => host;
 
     public IReadOnlyList<ToolDefinition> Definitions { get; } = BuildDefinitions(host.CanOpenProjects, host.Memory is not null, host.CanWriteProject);
 
@@ -39,6 +42,13 @@ public sealed class LogicTools(IToolHost host)
     {
         try
         {
+            // A read tool given export= reads that export instead of the open project.
+            string? export = ExportReadTools.Contains(name) ? Optional(input, "export") : null;
+            if (export is not null)
+            {
+                return ReadingExport(export, () => Execute(name, Without(input, "export")));
+            }
+
             ToolResult result = name switch
             {
                 "open_project" => OpenProject(input),
@@ -70,6 +80,10 @@ public sealed class LogicTools(IToolHost host)
                 "apply_drafts_to_project" => ApplyDraftsToProject(),
                 "list_project_backups" => ListProjectBackups(),
                 "restore_project_backup" => RestoreProjectBackup(input),
+                "list_exports" => ListExports(input),
+                "compare_exports" => CompareExports(input),
+                "compare_lines" => CompareLines(input),
+                "search_exports" => SearchExports(input),
                 _ => ToolResult.Fail($"There is no tool called '{name}'."),
             };
 
@@ -77,7 +91,8 @@ public sealed class LogicTools(IToolHost host)
                 ? result
                 : result with { Text = result.Text[..MaxResultChars] + "\n... (cut: the answer was longer than the tool returns. Narrow the request - a program, a filter, or a smaller range.)" };
         }
-        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException or KeyNotFoundException or FormatException)
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException or KeyNotFoundException or FormatException
+            or IOException or UnauthorizedAccessException or L5x.L5xFormatException)
         {
             return ToolResult.Fail($"{name}: {ex.Message}");
         }
@@ -776,7 +791,7 @@ public sealed class LogicTools(IToolHost host)
     }
 
     private ProjectAnalysis Analysis() =>
-        host.Analysis ?? throw new InvalidOperationException(
+        _reading ?? host.Analysis ?? throw new InvalidOperationException(
             host.CanOpenProjects
                 ? "No project is open. Call open_project with the path of an L5X export."
                 : "No project is open. Ask the user to open an L5X export (File > Open) - drafting still works without one.");
@@ -1155,6 +1170,16 @@ public sealed class LogicTools(IToolHost host)
             ]);
         }
 
+        tools.AddRange(ExportDefinitions());
+        foreach (ToolDefinition d in tools.Where(d => ExportReadTools.Contains(d.Name)))
+        {
+            d.InputSchema["properties"]!.AsObject()["export"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "Read another export instead of the open project: a name from list_exports (Line/Controller, a controller name, or a file name). Omit for the open project.",
+            };
+        }
+
         if (canOpen)
         {
             tools.Add(new("open_comparison", "Open a second L5X export to compare the open project with. Returns the comparison summary.",
@@ -1208,6 +1233,15 @@ public interface IToolHost
 
     /// <summary>The other export the open project is being compared with, or null.</summary>
     ProjectAnalysis? Comparison => null;
+
+    /// <summary>
+    /// The folder of exports Claude can read beside the open project - lines in subfolders, a zone
+    /// controller per export - or null. Read only: drafts still go into the open project alone.
+    /// </summary>
+    ExportWorkspace? Workspace => null;
+
+    /// <summary>Other exports open in the window beside the project - the System view's controllers.</summary>
+    IReadOnlyList<ProjectAnalysis> OtherExports => [];
 
     /// <summary>Opens the other export to compare with; returns why not, or null.</summary>
     string? OpenComparison(string path) => "Comparisons are opened from the Compare tab.";

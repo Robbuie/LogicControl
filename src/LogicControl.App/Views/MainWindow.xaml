@@ -259,6 +259,9 @@
                   IsEnabled="{Binding HasProject}">
           <MenuItem Header="(nothing yet)" IsEnabled="False" />
         </MenuItem>
+        <MenuItem Header="Open _folder for Claude..." Click="OnOpenWorkspaceFolder"
+                  ToolTip="A folder of exports Claude can read beside the open project, like a folder in VS Code: a subfolder per line, an export per zone controller" />
+        <MenuItem Header="Close folder for Cla_ude" Click="OnCloseWorkspaceFolder" IsEnabled="{Binding HasWorkspaceFolder}" />
         <Separator />
         <MenuItem Header="Re_load" Command="{Binding ReloadCommand}" InputGestureText="F5"
                   ToolTip="Read the same file again - after a fresh export from Studio 5000." />
@@ -2306,6 +2309,19 @@
               <ComboBoxItem Content="API key (billed per use)" />
             </ComboBox>
             <TextBlock Style="{StaticResource Muted}" Text="{Binding BackendNote}" TextWrapping="Wrap" VerticalAlignment="Center" />
+          </DockPanel>
+
+          <!-- The workspace folder: other lines and zones Claude can read, a subfolder per line. -->
+          <DockPanel DockPanel.Dock="Top" Margin="12,0,10,8" DataContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}">
+            <Button DockPanel.Dock="Right" Style="{StaticResource ToolButton}" Click="OnCloseWorkspaceFolder" ToolTip="Stop reading the folder"
+                    Visibility="{Binding HasWorkspaceFolder, Converter={StaticResource BoolToVisible}}">
+              <TextBlock Style="{StaticResource Glyph}" FontSize="9" Text="&#xE8BB;" />
+            </Button>
+            <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="Folder..." Click="OnOpenWorkspaceFolder" Margin="6,0,2,0"
+                    ToolTip="Open a folder of exports Claude can read beside the open project: a subfolder per line, an export per zone controller" />
+            <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="&#xE8B7;" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{DynamicResource txt-2}" />
+            <TextBlock Style="{StaticResource Muted}" Text="{Binding WorkspaceFolderText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                       ToolTip="{Binding WorkspaceFolder}" />
           </DockPanel>
 
           <!-- Claude Code not found -->

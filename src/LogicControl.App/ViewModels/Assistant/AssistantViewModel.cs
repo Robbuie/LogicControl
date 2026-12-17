@@ -779,6 +779,16 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
             }
         }
 
+        if (_main.Workspace.Folder is { } workspace)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Workspace folder: {workspace} - other lines and zones Claude can read; list_exports shows them, the read tools take export=, compare_lines compares two lines.");
+        }
+
+        if (_main.SystemView.Others.Count > 0)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Also open in the System view: {string.Join(", ", _main.SystemView.Others.Select(o => o.Name))} - readable with export=.");
+        }
+
         if (!_main.Develop.IsEmpty)
         {
             sb.AppendLine(CultureInfo.InvariantCulture, $"Develop tab: {_main.Develop.Items.Count - 1} draft(s), {_main.Develop.ErrorCount} error(s) - list_drafts shows them.");
@@ -1199,8 +1209,8 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
     void IAssistantSink.ToolStarted(string id, string name, JsonElement input)
     {
         // What Claude reads or drafts in the open project is what the chat is about, for the history's
-        // program filter. read_other_routine reads the other export, not this one.
-        if (name != "read_other_routine" && input.ValueKind == JsonValueKind.Object
+        // program filter. read_other_routine and export= read another export, not this one.
+        if (name != "read_other_routine" && input.ValueKind == JsonValueKind.Object && !input.TryGetProperty("export", out _)
             && input.TryGetProperty("program", out JsonElement program) && program.ValueKind == JsonValueKind.String)
         {
             AddProgram(program.GetString());
@@ -1239,7 +1249,7 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
         int Count(string key) =>
             input.ValueKind == JsonValueKind.Object && input.TryGetProperty(key, out JsonElement v) && v.ValueKind == JsonValueKind.Array ? v.GetArrayLength() : 0;
 
-        return name switch
+        string what = name switch
         {
             "project_overview" => "Reading the project overview",
             "list_routines" => Arg("program") is { Length: > 0 } p ? $"Listing routines in {p}" : "Listing routines",
@@ -1269,8 +1279,15 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
             "restore_project_backup" => "Restoring a backup of the export",
             "memory_save" => "Remembering a note",
             "memory_forget" => input.ValueKind == JsonValueKind.Object && input.TryGetProperty("id", out JsonElement id) ? $"Forgetting note #{id}" : "Forgetting a note",
+            "list_exports" => "Listing the exports in the folder",
+            "compare_exports" => $"Comparing {(Arg("from") is { Length: > 0 } f ? f : "the open project")} with {Arg("to")}",
+            "compare_lines" => $"Comparing line {(Arg("line_a") is { Length: > 0 } la ? la : "A")} with line {(Arg("line_b") is { Length: > 0 } lb ? lb : "B")}",
+            "search_exports" => $"Searching the exports for '{Arg("text")}'",
             _ => name,
         };
+
+        // A read tool pointed at another export says which.
+        return Arg("export") is { Length: > 0 } export ? $"{what} in {export}" : what;
     }
 
     // ------------------------------------------------------------------ IToolHost
@@ -1278,6 +1295,10 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
     ProjectAnalysis? IToolHost.Analysis => _main.Analysis;
 
     ProjectAnalysis? IToolHost.Comparison => _main.Compare.Other;
+
+    ExportWorkspace? IToolHost.Workspace => _main.Workspace.Folder is null ? null : _main.Workspace;
+
+    IReadOnlyList<ProjectAnalysis> IToolHost.OtherExports => [.. _main.SystemView.Others.Select(o => o.Analysis)];
 
     DevelopmentSet IToolHost.Drafts => _main.Develop.Set;
 

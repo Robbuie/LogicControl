@@ -136,6 +136,9 @@ public sealed class AssistantPreferences
     /// <summary>A claude.exe the user pointed at, when the search does not find theirs.</summary>
     public string? ClaudeCodePath { get; set; }
 
+    /// <summary>The folder of exports Claude can read beside the open project; null for none.</summary>
+    public string? WorkspaceFolder { get; set; }
+
     private static string FilePath => Path.Combine(AppPaths.Data, "assistant.json");
 
     public static AssistantPreferences Load()
