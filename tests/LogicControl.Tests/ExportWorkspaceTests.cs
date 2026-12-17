@@ -75,7 +75,7 @@ public class ExportWorkspaceTests
         string list = tools.Execute("list_exports", Input(new { })).Text;
         Assert.Contains("Line LineA - 2 export(s)", list, StringComparison.Ordinal);
         Assert.Contains($"LineB/{Line3}", list, StringComparison.Ordinal);
-        Assert.Contains("export=", tools.Definitions.Single(d => d.Name == "read_routine").InputSchema.ToJsonString(), StringComparison.Ordinal);
+        Assert.NotNull(tools.Definitions.Single(d => d.Name == "read_routine").InputSchema["properties"]!["export"]);
 
         ToolResult other = tools.Execute("project_overview", Input(new { export = $"LineB/{Line3}" }));
         Assert.False(other.IsError, other.Text);
