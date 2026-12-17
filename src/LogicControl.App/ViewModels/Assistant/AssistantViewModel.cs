@@ -59,6 +59,23 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
     private object? _lastDraft;
     private string? _notesShownFor;
 
+    // The chat on screen, as the history keeps it (ChatHistory). No id until the first question.
+    private readonly ChatHistory _chats;
+    private string? _chatId;
+    private string _chatTitle = string.Empty;
+    private DateTimeOffset _chatStarted;
+    private string? _chatController;
+    private string? _chatProjectFile;
+    private string? _chatCompareController;
+    private string? _chatCompareFile;
+    private readonly List<string> _chatPrograms = [];
+
+    /// <summary>A picked-up chat's snapshot, handed to the session with the next question.</summary>
+    private string? _pendingResume;
+    private bool _saveErrorShown;
+    private bool _isHistoryOpen;
+    private ChatScopeOption? _historyScope;
+
     /// <summary>Messages sent while Claude was working that it has not been given yet - see <see cref="TakeInterjection"/>.</summary>
     private readonly List<string> _typedWhileWorking = [];
 
@@ -91,6 +108,25 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
         }, o => o is string && !IsBusy);
         ForgetKeyCommand = new RelayCommand(ForgetKey, () => _hasKey);
         ToggleCommand = new RelayCommand(() => IsOpen = !IsOpen);
+
+        _chats = main.Chats;
+        HistoryCommand = new RelayCommand(() => IsHistoryOpen = !IsHistoryOpen);
+        ShowHistoryCommand = new RelayCommand(() =>
+        {
+            IsOpen = true;
+            IsHistoryOpen = true;
+        });
+        OpenChatCommand = new RelayParameterCommand(OpenChat, o => !IsBusy && o is ChatHistoryItemViewModel or SavedChat);
+        DeleteChatCommand = new RelayParameterCommand(DeleteChat, o => o is ChatHistoryItemViewModel);
+
+        // The "pick up where you left off" card follows the open controller.
+        main.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(MainViewModel.Analysis))
+            {
+                RaiseLastChat();
+            }
+        };
     }
 
     // ------------------------------------------------------------------ state
@@ -153,8 +189,9 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
         {
             if (SetProperty(ref _backend, value))
             {
-                // A different back end is a different conversation.
+                // A different back end is a different conversation; a picked-up chat's snapshot is the old one's.
                 ResetSession();
+                _pendingResume = null;
                 BackendChanged?.Invoke(this, EventArgs.Empty);
                 RaiseReadiness();
                 if (value == AssistantBackend.ClaudeCode)
@@ -386,6 +423,7 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
     /// <summary>Stops Claude Code and the pipe - the window is closing.</summary>
     public void Shutdown()
     {
+        SaveChat();
         ResetSession();
         _bridge?.Dispose();
         _bridge = null;
@@ -540,7 +578,21 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
             return;
         }
 
+        if (_pendingResume is { } resume)
+        {
+            _pendingResume = null;
+            try
+            {
+                session.Resume(resume);
+            }
+            catch (Exception ex) when (ex is ArgumentException or JsonException)
+            {
+                Add(new ChatNoticeViewModel("The saved chat could not be picked up, so Claude starts fresh from this message."));
+            }
+        }
+
         Input = string.Empty;
+        NoteChat(text);
 
         // Anything typed in the Develop tab gets its own revision before Claude changes the
         // drafts, so the history keeps the person's edit and Claude's apart.
@@ -586,6 +638,7 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
             _current = null;
             Status = null;
             RaiseBusy();
+            SaveChat();
         }
     }
 
@@ -599,6 +652,7 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
     {
         Input = string.Empty;
         _main.Develop.CommitPending();
+        NoteChat(text);
         Add(new ChatMessageViewModel(ChatRole.User, text));
 
         // Whatever Claude writes next goes below the message, not into the bubble above it.
@@ -636,17 +690,28 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
     {
         _notesShownFor = null;
         _session?.Reset();
+        _pendingResume = null;
+        _chatId = null;
+        _chatTitle = string.Empty;
+        _chatController = _chatProjectFile = _chatCompareController = _chatCompareFile = null;
+        _chatPrograms.Clear();
         Items.Clear();
         UsageText = string.Empty;
         OnPropertyChanged(nameof(IsEmpty));
         NewChatCommand.NotifyCanExecuteChanged();
+        RaiseLastChat();
     }
 
     private void Add(object item)
     {
+        bool wasEmpty = Items.Count == 0;
         Items.Add(item);
         OnPropertyChanged(nameof(IsEmpty));
         NewChatCommand.NotifyCanExecuteChanged();
+        if (wasEmpty)
+        {
+            OnPropertyChanged(nameof(ShowLastChat));
+        }
     }
 
     private void RaiseBusy()
@@ -657,6 +722,7 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
         StopCommand.NotifyCanExecuteChanged();
         NewChatCommand.NotifyCanExecuteChanged();
         AskCommand.NotifyCanExecuteChanged();
+        OpenChatCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>
@@ -733,6 +799,389 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
         return sb.ToString();
     }
 
+    // ------------------------------------------------------------------ history
+
+    public RelayCommand HistoryCommand { get; }
+
+    /// <summary>Opens the panel on the list of past chats - the Claude menu's Recent chats.</summary>
+    public RelayCommand ShowHistoryCommand { get; }
+
+    /// <summary>Picks up a past chat: its parameter is a row of the list, or a <see cref="SavedChat"/>.</summary>
+    public RelayParameterCommand OpenChatCommand { get; }
+
+    public RelayParameterCommand DeleteChatCommand { get; }
+
+    /// <summary>The list of past chats is showing - the clock button in the header.</summary>
+    public bool IsHistoryOpen
+    {
+        get => _isHistoryOpen;
+        set
+        {
+            if (SetProperty(ref _isHistoryOpen, value))
+            {
+                OnPropertyChanged(nameof(IsHistoryClosed));
+                if (value)
+                {
+                    RefreshHistory(chooseScope: true);
+                }
+            }
+        }
+    }
+
+    /// <summary>For the clock button: not clickable while the list is open, so the click that closes it does not reopen it.</summary>
+    public bool IsHistoryClosed => !_isHistoryOpen;
+
+    /// <summary>The past chats in <see cref="HistoryScope"/>, newest first.</summary>
+    public ObservableCollection<ChatHistoryItemViewModel> RecentChats { get; } = [];
+
+    public bool HasRecentChats => RecentChats.Count > 0;
+
+    public bool NoRecentChats => RecentChats.Count == 0;
+
+    /// <summary>What the list can be narrowed to right now: the comparison, the program on screen, the controller, everything.</summary>
+    public IReadOnlyList<ChatScopeOption> HistoryScopes { get; private set; } = [new(ChatScope.All, "All chats")];
+
+    public ChatScopeOption? HistoryScope
+    {
+        get => _historyScope;
+        set
+        {
+            if (value is not null && SetProperty(ref _historyScope, value))
+            {
+                FillRecentChats();
+            }
+        }
+    }
+
+    /// <summary>The newest chat about the open controller (any chat with nothing open) - the empty panel offers to go on with it.</summary>
+    public SavedChat? LastChat
+    {
+        get
+        {
+            string? controller = _main.Analysis?.Project.Controller.Name;
+            return (controller is null ? _chats.Recent() : _chats.Recent(ChatScope.Controller, controller, null, null)).FirstOrDefault();
+        }
+    }
+
+    /// <summary>The line under <see cref="LastChat"/>'s title: when, and what it was about.</summary>
+    public string LastChatDetail => LastChat is { } c ? $"{When(c.Updated, DateTimeOffset.Now)} · {Describe(c, ChatScope.Controller)}" : string.Empty;
+
+    public bool ShowLastChat => IsEmpty && LastChat is not null;
+
+    /// <summary>The program the user last had open in the Logic tab - what the program filter means.</summary>
+    internal string? CurrentProgram => _main.Analysis is null ? null : _main.Routine?.Routine?.Owner;
+
+    private void RaiseLastChat()
+    {
+        OnPropertyChanged(nameof(LastChat));
+        OnPropertyChanged(nameof(LastChatDetail));
+        OnPropertyChanged(nameof(ShowLastChat));
+    }
+
+    /// <summary>Starts the record of the chat on screen with its first question, and keeps what it is about up to date.</summary>
+    private void NoteChat(string question)
+    {
+        if (_chatId is null)
+        {
+            DateTimeOffset now = DateTimeOffset.Now;
+            _chatId = ChatHistory.NewId(now);
+            _chatStarted = now;
+            _chatTitle = SavedChat.TitleFor(question);
+        }
+
+        if (_main.Analysis is { } open && _chatController is null)
+        {
+            _chatController = open.Project.Controller.Name;
+            _chatProjectFile = Path.GetFileName(open.Project.SourcePath);
+        }
+
+        if (_main.Compare.Other is { } other && _chatCompareController is null)
+        {
+            _chatCompareController = other.Project.Controller.Name;
+            _chatCompareFile = Path.GetFileName(other.Project.SourcePath);
+        }
+
+        if (_main.SelectedTab == MainViewModel.LogicTab)
+        {
+            AddProgram(CurrentProgram);
+        }
+    }
+
+    private void AddProgram(string? program)
+    {
+        if (program is { Length: > 0 } && !_chatPrograms.Contains(program, StringComparer.OrdinalIgnoreCase))
+        {
+            _chatPrograms.Add(program);
+        }
+    }
+
+    /// <summary>Saves the chat on screen - after every turn and when the window closes. Never throws.</summary>
+    internal void SaveChat()
+    {
+        if (_chatId is null || !Items.OfType<ChatMessageViewModel>().Any(m => m.IsUser))
+        {
+            return;
+        }
+
+        _chats.Save(new SavedChat
+        {
+            Id = _chatId,
+            Title = _chatTitle,
+            Controller = _chatController,
+            ProjectFile = _chatProjectFile,
+            Programs = [.. _chatPrograms],
+            CompareController = _chatCompareController,
+            CompareFile = _chatCompareFile,
+            Backend = _backend.ToString(),
+            Model = _model,
+            Started = _chatStarted,
+            Updated = DateTimeOffset.Now,
+            Resume = _session?.Snapshot() ?? _pendingResume,
+            Entries = [.. Items.Select(EntryOf).OfType<ChatEntry>()],
+        });
+
+        if (_chats.LastError is { } error && !_saveErrorShown)
+        {
+            _saveErrorShown = true;
+            Add(new ChatNoticeViewModel($"This chat could not be saved to the history ({error}). It goes on here, but will not be there after a restart.", isError: true));
+        }
+
+        RaiseLastChat();
+        if (_isHistoryOpen)
+        {
+            FillRecentChats();
+        }
+    }
+
+    private void OpenChat(object? parameter)
+    {
+        SavedChat? picked = parameter switch
+        {
+            ChatHistoryItemViewModel row => row.Chat,
+            SavedChat chat => chat,
+            _ => null,
+        };
+
+        if (picked is null || IsBusy)
+        {
+            return;
+        }
+
+        IsHistoryOpen = false;
+        IsOpen = true;
+        if (picked.Id == _chatId)
+        {
+            return;
+        }
+
+        if (_chats.Load(picked.Id) is not { } chat)
+        {
+            Add(new ChatNoticeViewModel("That chat could not be read from the history.", isError: true));
+            RaiseLastChat();
+            return;
+        }
+
+        SaveChat();
+        NewChat();
+
+        string switched = string.Empty;
+        if (Enum.TryParse(chat.Backend, out AssistantBackend backend) && backend != _backend)
+        {
+            Backend = backend;
+            switched = $"Switched to {(backend == AssistantBackend.ApiKey ? "the API key" : "your Claude plan (Claude Code)")}, which this chat was held with. ";
+        }
+
+        foreach (ChatEntry entry in chat.Entries)
+        {
+            Add(ItemOf(entry));
+        }
+
+        _chatId = chat.Id;
+        _chatTitle = chat.Title;
+        _chatStarted = chat.Started;
+        _chatController = chat.Controller;
+        _chatProjectFile = chat.ProjectFile;
+        _chatCompareController = chat.CompareController;
+        _chatCompareFile = chat.CompareFile;
+        _chatPrograms.AddRange(chat.Programs);
+        _pendingResume = chat.Resume;
+
+        // The conversation already has the notes when it goes on; a fresh start gets them again.
+        _notesShownFor = chat.Resume is null ? null : chat.Controller;
+
+        string when = When(chat.Updated, DateTimeOffset.Now);
+        string text = chat.Resume is null
+            ? $"{switched}This chat from {when} is shown as it was, but Claude no longer has it - your next message starts fresh."
+            : $"{switched}Picked up this chat from {when}. Claude has the earlier conversation - carry on below.";
+        string? open = _main.Analysis?.Project.Controller.Name;
+        if (chat.Controller is { } about && !string.Equals(about, open, StringComparison.OrdinalIgnoreCase))
+        {
+            text += open is null
+                ? $" It was about {about}, which is not open - open its export so Claude can read it."
+                : $" It was about {about}; the open project is {open}.";
+        }
+
+        Add(new ChatNoticeViewModel(text));
+        RaiseLastChat();
+    }
+
+    private void DeleteChat(object? parameter)
+    {
+        if (parameter is not ChatHistoryItemViewModel row)
+        {
+            return;
+        }
+
+        _chats.Delete(row.Chat.Id);
+        if (row.Chat.Id == _chatId)
+        {
+            // The chat stays on screen; if it goes on, it is saved again as a new one.
+            _chatId = null;
+        }
+
+        RecentChats.Remove(row);
+        OnPropertyChanged(nameof(HasRecentChats));
+        OnPropertyChanged(nameof(NoRecentChats));
+        RaiseLastChat();
+    }
+
+    private void RefreshHistory(bool chooseScope)
+    {
+        string? controller = _main.Analysis?.Project.Controller.Name;
+        string? program = CurrentProgram;
+        string? other = _main.Compare.Other?.Project.Controller.Name;
+
+        var scopes = new List<ChatScopeOption>();
+        if (controller is not null && other is not null)
+        {
+            scopes.Add(new ChatScopeOption(ChatScope.Compare, $"Compare with {other}"));
+        }
+
+        if (controller is not null && program is not null)
+        {
+            scopes.Add(new ChatScopeOption(ChatScope.Program, $"Program {program}"));
+        }
+
+        if (controller is not null)
+        {
+            scopes.Add(new ChatScopeOption(ChatScope.Controller, $"Controller {controller}"));
+        }
+
+        scopes.Add(new ChatScopeOption(ChatScope.All, "All chats"));
+        HistoryScopes = scopes;
+        OnPropertyChanged(nameof(HistoryScopes));
+
+        // The narrowest scope that has something in it: the comparison, then the program, then the controller.
+        ChatScopeOption? keep = chooseScope ? null : scopes.FirstOrDefault(s => s.Scope == _historyScope?.Scope);
+        _historyScope = keep
+            ?? scopes.FirstOrDefault(s => _chats.Recent(s.Scope, controller, program, other).Count > 0)
+            ?? scopes[^1];
+        OnPropertyChanged(nameof(HistoryScope));
+        FillRecentChats();
+    }
+
+    private void FillRecentChats()
+    {
+        RecentChats.Clear();
+        if (_historyScope is { } scope)
+        {
+            DateTimeOffset now = DateTimeOffset.Now;
+            IReadOnlyList<SavedChat> chats = _chats.Recent(
+                scope.Scope, _main.Analysis?.Project.Controller.Name, CurrentProgram, _main.Compare.Other?.Project.Controller.Name);
+            foreach (SavedChat chat in chats.Take(100))
+            {
+                RecentChats.Add(new ChatHistoryItemViewModel(chat, Describe(chat, scope.Scope), When(chat.Updated, now), chat.Id == _chatId));
+            }
+        }
+
+        OnPropertyChanged(nameof(HasRecentChats));
+        OnPropertyChanged(nameof(NoRecentChats));
+    }
+
+    /// <summary>A chat's line in the list: what it was about that the scope does not already say, and which back end.</summary>
+    internal static string Describe(SavedChat chat, ChatScope scope)
+    {
+        var parts = new List<string>();
+        if (scope == ChatScope.All)
+        {
+            parts.Add(chat.Controller ?? "no project open");
+        }
+
+        if (chat.Programs.Count > 0)
+        {
+            parts.Add(chat.Programs.Count <= 3
+                ? string.Join(", ", chat.Programs)
+                : string.Join(", ", chat.Programs.Take(3)) + $" +{chat.Programs.Count - 3}");
+        }
+
+        if (chat.CompareController is { } other && scope != ChatScope.Compare)
+        {
+            parts.Add($"vs {other}");
+        }
+
+        parts.Add(chat.Backend == nameof(AssistantBackend.ApiKey) ? "API key" : "Claude Code");
+        return string.Join(" · ", parts);
+    }
+
+    /// <summary>When, the way a list of chats says it: "just now", "25 min ago", "yesterday", "Mon 14:05", "3 Nov".</summary>
+    internal static string When(DateTimeOffset then, DateTimeOffset now)
+    {
+        DateTime t = then.ToLocalTime().DateTime;
+        DateTime n = now.ToLocalTime().DateTime;
+        TimeSpan ago = n - t;
+        if (ago < TimeSpan.FromMinutes(1))
+        {
+            return "just now";
+        }
+
+        if (ago < TimeSpan.FromHours(1))
+        {
+            return $"{(int)ago.TotalMinutes} min ago";
+        }
+
+        if (t.Date == n.Date)
+        {
+            return $"{(int)ago.TotalHours} h ago";
+        }
+
+        if (t.Date == n.Date.AddDays(-1))
+        {
+            return "yesterday";
+        }
+
+        if (ago < TimeSpan.FromDays(6))
+        {
+            return t.ToString("ddd HH:mm", CultureInfo.InvariantCulture);
+        }
+
+        return t.ToString(t.Year == n.Year ? "d MMM" : "d MMM yyyy", CultureInfo.InvariantCulture);
+    }
+
+    private static ChatEntry? EntryOf(object item) => item switch
+    {
+        ChatMessageViewModel m => new ChatEntry(m.IsUser ? ChatEntryKind.User : ChatEntryKind.Assistant, m.Text),
+        ChatNoticeViewModel n => new ChatEntry(n.IsError ? ChatEntryKind.Error : ChatEntryKind.Notice, n.Text),
+        ToolActivityViewModel t => new ChatEntry(ChatEntryKind.Tool, t.Summary, t.Name, t.Detail, t.Level),
+        _ => null,
+    };
+
+    private static object ItemOf(ChatEntry entry)
+    {
+        switch (entry.Kind)
+        {
+            case ChatEntryKind.User:
+                return new ChatMessageViewModel(ChatRole.User, entry.Text);
+            case ChatEntryKind.Assistant:
+                return new ChatMessageViewModel(ChatRole.Assistant, entry.Text);
+            case ChatEntryKind.Tool:
+                var tool = new ToolActivityViewModel(Guid.NewGuid().ToString("N"), entry.Name ?? string.Empty, entry.Text);
+                tool.Finish(new ToolResult(entry.Detail ?? "(Stopped before it finished.)", entry.Level == ViewModels.Level.Error, false));
+                return tool;
+            default:
+                return new ChatNoticeViewModel(entry.Text, entry.Kind == ChatEntryKind.Error);
+        }
+    }
+
     // ------------------------------------------------------------------ IAssistantSink
 
     void IAssistantSink.TextDelta(string text)
@@ -749,6 +1198,14 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
 
     void IAssistantSink.ToolStarted(string id, string name, JsonElement input)
     {
+        // What Claude reads or drafts in the open project is what the chat is about, for the history's
+        // program filter. read_other_routine reads the other export, not this one.
+        if (name != "read_other_routine" && input.ValueKind == JsonValueKind.Object
+            && input.TryGetProperty("program", out JsonElement program) && program.ValueKind == JsonValueKind.String)
+        {
+            AddProgram(program.GetString());
+        }
+
         _current = null;
         var activity = new ToolActivityViewModel(id, name, Describe(name, input));
         Add(activity);
@@ -1407,4 +1864,16 @@ public sealed class MemoryKeyStore(string? key = null) : IApiKeyStore
     public void Save(string key) => _key = key;
 
     public void Clear() => _key = null;
+}
+
+/// <summary>What the list of past chats can be narrowed to, with its label.</summary>
+public sealed record ChatScopeOption(ChatScope Scope, string Label)
+{
+    public override string ToString() => Label;
+}
+
+/// <summary>A row of the list of past chats.</summary>
+public sealed record ChatHistoryItemViewModel(SavedChat Chat, string Detail, string When, bool IsCurrent)
+{
+    public string Title => Chat.Title.Length > 0 ? Chat.Title : "(untitled chat)";
 }

@@ -57,6 +57,19 @@ public sealed class ConversationSession(ClaudeClient client, LogicTools tools, A
         TotalUsage = Usage.Zero;
     }
 
+    /// <summary>The messages so far, as a JSON array - the whole conversation the API needs to go on.</summary>
+    public string? Snapshot() =>
+        _messages.Count == 0 ? null : new JsonArray([.. _messages.Select(m => (JsonNode)m.DeepClone())]).ToJsonString();
+
+    public void Resume(string snapshot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(snapshot);
+        JsonArray messages = JsonNode.Parse(snapshot) as JsonArray
+            ?? throw new ArgumentException("Not a saved API conversation.", nameof(snapshot));
+        Reset();
+        _messages.AddRange(messages.OfType<JsonObject>().Select(m => (JsonObject)m.DeepClone()));
+    }
+
     /// <summary>
     /// Sends <paramref name="userText"/> - with <paramref name="context"/>, what the user is looking
     /// at, prepended - and runs the turn to the end. Streams text and tool activity to

@@ -57,6 +57,9 @@ public sealed class ClaudeCodeSession(ClaudeCodeOptions options, IClaudeCodeLaun
     private string? _processModel;
     private int _messages;
 
+    /// <summary>The session id came from <see cref="Resume"/> and Claude Code has not yet confirmed it still has it.</summary>
+    private bool _resumed;
+
     public ClaudeCodeOptions Options { get; private set; } = options;
 
     public string Model => Options.Model;
@@ -75,8 +78,20 @@ public sealed class ClaudeCodeSession(ClaudeCodeOptions options, IClaudeCodeLaun
     {
         StopProcess();
         _sessionId = null;
+        _resumed = false;
         _messages = 0;
         TotalUsage = Usage.Zero;
+    }
+
+    /// <summary>Claude Code keeps the conversation itself; the session id is all it takes to go on.</summary>
+    public string? Snapshot() => _sessionId;
+
+    public void Resume(string snapshot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(snapshot);
+        Reset();
+        _sessionId = snapshot.Trim();
+        _resumed = true;
     }
 
     public void Dispose() => StopProcess();
@@ -177,6 +192,11 @@ public sealed class ClaudeCodeSession(ClaudeCodeOptions options, IClaudeCodeLaun
             {
                 StopProcess();
                 cancellationToken.ThrowIfCancellationRequested();
+                if (LostResumedChat(process.ErrorText))
+                {
+                    throw new ClaudeApiException(ResumeLost);
+                }
+
                 throw new ClaudeApiException(Explain(process, "Claude Code stopped without answering."));
             }
 
@@ -185,7 +205,7 @@ public sealed class ClaudeCodeSession(ClaudeCodeOptions options, IClaudeCodeLaun
                 _messages++;
                 if (finished.IsError)
                 {
-                    throw new ClaudeApiException(finished.Message);
+                    throw new ClaudeApiException(LostResumedChat(finished.Message) ? ResumeLost : finished.Message);
                 }
 
                 return;
@@ -233,6 +253,7 @@ public sealed class ClaudeCodeSession(ClaudeCodeOptions options, IClaudeCodeLaun
         {
             case "system" when (string?)e["subtype"] == "init":
                 _sessionId = (string?)e["session_id"] ?? _sessionId;
+                _resumed = false;
                 if (e["mcp_servers"] is JsonArray servers
                     && servers.OfType<JsonObject>().FirstOrDefault(s => (string?)s["name"] == ServerName) is { } ours
                     && (string?)ours["status"] is { } status && status != "connected")
@@ -381,6 +402,26 @@ public sealed class ClaudeCodeSession(ClaudeCodeOptions options, IClaudeCodeLaun
 
     private static int Int(JsonNode node, string name) =>
         node[name] is JsonValue v && (v.TryGetValue(out int n) || (v.TryGetValue(out double d) && (n = (int)d) >= 0)) ? n : 0;
+
+    internal const string ResumeLost =
+        "Claude Code no longer has this chat in its history, so it cannot go on from it. Send your message again to carry on in a fresh chat - what was said stays on screen.";
+
+    /// <summary>
+    /// A chat picked up from the history that Claude Code has since lost (its own history cleared,
+    /// or another PC): forget the id, so the next question starts fresh instead of failing again.
+    /// </summary>
+    private bool LostResumedChat(string? errors)
+    {
+        if (!_resumed || errors is null || !errors.Contains("conversation found", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        _sessionId = null;
+        _resumed = false;
+        _messages = 0;
+        return true;
+    }
 
     private static string Explain(IClaudeCodeProcess process, string what)
     {

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.2 - recent chats
+
+- **Recent chats** in the Claude panel: the clock button beside New chat (or Claude > Recent chats)
+  lists earlier chats, newest first - narrowed to the comparison that is open, the program on
+  screen, or the controller, or all of them. Click one to put it back on screen and carry on: a
+  Claude Code chat resumes its session, an API-key chat its messages. The x removes a chat.
+- **Pick up where you left off**: an empty panel offers the last chat about the open controller.
+- Chats are saved after every answer and when the window closes, in
+  %LOCALAPPDATA%\LogicControl\chats, so they survive a restart or an update. A Claude Code
+  session that Claude Code no longer has starts fresh instead of failing.
+
 ## 0.7.1 - maximize a pane
 
 - **Maximize a pane** to the whole workspace and put the layout back: the tabs, the Controller

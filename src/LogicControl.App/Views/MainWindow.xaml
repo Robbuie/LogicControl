@@ -398,6 +398,7 @@
       <MenuItem Header="Cl_aude" DataContext="{Binding Assistant}">
         <MenuItem Header="Claude _panel" IsCheckable="True" IsChecked="{Binding IsOpen, Mode=TwoWay}" InputGestureText="Ctrl+Shift+A" />
         <MenuItem Header="_New chat" Command="{Binding NewChatCommand}" />
+        <MenuItem Header="_Recent chats..." Command="{Binding ShowHistoryCommand}" ToolTip="Pick up an earlier chat" />
         <MenuItem Header="_Stop" Command="{Binding StopCommand}" ToolTip="Stop the answer in progress" />
         <MenuItem Header="Show Claude's _drafts in Develop" Click="OnShowAssistantDrafts" />
         <Separator />
@@ -2229,10 +2230,73 @@
             <Button DockPanel.Dock="Right" Style="{StaticResource ToolButton}" Command="{Binding NewChatCommand}" ToolTip="New chat">
               <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="&#xE710;" />
             </Button>
+            <!-- Recent chats, like the history button in VS Code's Claude panel: the chats about the
+                 comparison, the program on screen or the controller, newest first. Not clickable
+                 while the list is open, so the click that closes it does not open it again. -->
+            <Button x:Name="ChatHistoryButton" DockPanel.Dock="Right" Style="{StaticResource ToolButton}" Command="{Binding HistoryCommand}"
+                    IsHitTestVisible="{Binding IsHistoryClosed}" ToolTip="Recent chats - pick up an earlier conversation">
+              <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="&#xE81C;" />
+            </Button>
             <ComboBox DockPanel.Dock="Right" ItemsSource="{Binding Models}" SelectedItem="{Binding Model, Mode=TwoWay}" Width="150" Margin="0,0,6,0"
                       ToolTip="Sonnet is quick; Opus thinks harder about large or tangled logic; Haiku is lightest." />
             <TextBlock Style="{StaticResource PanelHead}" Text="CLAUDE" VerticalAlignment="Center" />
           </DockPanel>
+
+          <!-- The list of recent chats, under the clock button. Outside the header so a double-click
+               in it is not taken for a double-click on the title (which maximizes the pane). -->
+          <Popup DockPanel.Dock="Top" IsOpen="{Binding IsHistoryOpen, Mode=TwoWay}" StaysOpen="False"
+                 PlacementTarget="{Binding ElementName=ChatHistoryButton}" Placement="Bottom" HorizontalOffset="-330" VerticalOffset="4"
+                 AllowsTransparency="True" PopupAnimation="None" Focusable="False">
+            <Border Width="370" MaxHeight="480" Background="{DynamicResource bg-2}" BorderBrush="{DynamicResource bg-4}" BorderThickness="1"
+                    CornerRadius="{DynamicResource corner-sm}" Padding="8">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="4,0,0,8">
+                  <ComboBox DockPanel.Dock="Right" Width="200" ItemsSource="{Binding HistoryScopes}" SelectedItem="{Binding HistoryScope, Mode=TwoWay}"
+                            ToolTip="Which chats to list" />
+                  <TextBlock Style="{StaticResource PanelHead}" Text="RECENT CHATS" VerticalAlignment="Center" />
+                </DockPanel>
+                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="4,2,4,6"
+                           Text="No saved chats here yet. A chat is saved after each answer, so it can be picked up after a restart or an update."
+                           Visibility="{Binding NoRecentChats, Converter={StaticResource BoolToVisible}}" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                  <ItemsControl ItemsSource="{Binding RecentChats}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate DataType="{x:Type asst:ChatHistoryItemViewModel}">
+                        <Grid Margin="0,0,0,2">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                          </Grid.ColumnDefinitions>
+                          <Button Style="{StaticResource ToolButton}" Height="Auto" Padding="8,5" Margin="0"
+                                  HorizontalContentAlignment="Stretch" HorizontalAlignment="Stretch" ToolTip="{Binding Title}"
+                                  Command="{Binding DataContext.OpenChatCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                  CommandParameter="{Binding}">
+                            <StackPanel>
+                              <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Style="{StaticResource Muted}" Text="{Binding When}" Margin="10,0,0,0" />
+                                <TextBlock x:Name="title" Text="{Binding Title}" Foreground="{DynamicResource txt-0}" TextTrimming="CharacterEllipsis" />
+                              </DockPanel>
+                              <TextBlock Style="{StaticResource Muted}" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                            </StackPanel>
+                          </Button>
+                          <Button Grid.Column="1" Style="{StaticResource ToolButton}" Padding="7,0" VerticalAlignment="Center"
+                                  Command="{Binding DataContext.DeleteChatCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                  CommandParameter="{Binding}" ToolTip="Remove this chat from the history">
+                            <TextBlock Style="{StaticResource Glyph}" FontSize="9" Text="&#xE8BB;" />
+                          </Button>
+                        </Grid>
+                        <DataTemplate.Triggers>
+                          <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                            <Setter TargetName="title" Property="FontWeight" Value="SemiBold" />
+                          </DataTrigger>
+                        </DataTemplate.Triggers>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+          </Popup>
 
           <!-- Which Claude: the user's own Claude Code on their plan, or an API key. -->
           <DockPanel DockPanel.Dock="Top" Margin="12,0,10,8">
@@ -2471,6 +2535,20 @@
                          TextWrapping="Wrap" Margin="0,0,0,6" />
               <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,14"
                          Text="Claude reads the open export through LogicControl and writes new or changed logic into the Develop tab as drafts. Nothing reaches a controller - you review, export and import through Studio 5000." />
+              <!-- The last chat about this controller, to go on with it - after a restart, an update or a New chat. -->
+              <Border Margin="0,0,0,14" Padding="12" Background="{DynamicResource bg-1}" BorderBrush="{DynamicResource line}" BorderThickness="1" CornerRadius="6"
+                      Visibility="{Binding ShowLastChat, Converter={StaticResource BoolToVisible}}">
+                <StackPanel>
+                  <TextBlock Text="Pick up where you left off" FontWeight="SemiBold" Foreground="{DynamicResource txt-0}" Margin="0,0,0,4" />
+                  <TextBlock Text="{Binding LastChat.Title}" Foreground="{DynamicResource txt-1}" TextWrapping="Wrap" />
+                  <TextBlock Style="{StaticResource Muted}" Text="{Binding LastChatDetail}" TextWrapping="Wrap" Margin="0,2,0,10" />
+                  <WrapPanel>
+                    <Button Style="{StaticResource PrimaryButton}" Content="Continue this chat" Margin="0,0,6,6"
+                            Command="{Binding OpenChatCommand}" CommandParameter="{Binding LastChat}" />
+                    <Button Style="{StaticResource SmallButton}" Content="Recent chats..." Margin="0,0,6,6" Command="{Binding HistoryCommand}" />
+                  </WrapPanel>
+                </StackPanel>
+              </Border>
               <ItemsControl ItemsSource="{Binding Suggestions}" Visibility="{Binding IsReady, Converter={StaticResource BoolToVisible}}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>

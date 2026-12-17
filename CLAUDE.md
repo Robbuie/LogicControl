@@ -54,7 +54,8 @@ src/LogicControl.Core/        engine - MUST NOT reference any UI assembly
     Reports/                  CsvTable (File > Export as CSV), XlsxWorkbook (.xlsx, no package),
                               AlarmReport (File > Export alarm list)
     Assistant/                LogicTools (the AI's tool table), ClaudeClient (Messages API, SSE),
-                              ConversationSession (tool-use loop), AssistantPrompt, McpServer
+                              ConversationSession (tool-use loop), AssistantPrompt, McpServer,
+                              ChatHistory (the panel's saved chats)
     Diagnostics/              rolling trace log, ported from NetControl
 src/LogicControl.App/         WPF shell
     Appearance/               NetControl's design system + this app's additions (bottom of Controls.xaml)
@@ -128,6 +129,17 @@ installer/                    Inno Setup script; tools/publish.ps1 builds exe + 
   %LOCALAPPDATA%\LogicControl\memory, and they never reach the project or a controller.
   Notes are keyed by controller name, and program notes by controller + program (every controller
   has a MainProgram).
+- **Chats are saved so they can be picked up again** (ChatHistory, the panel's clock button and
+  the "Pick up where you left off" card). After every turn and when the window closes, the chat on
+  screen goes to `%LOCALAPPDATA%\LogicControl\chats\<id>.json` (transcript + what the back end
+  needs to go on) and `index.json` (the list). `IConversation.Snapshot/Resume` is the back end's
+  part: Claude Code's session id (`--resume`, same working folder), or the API conversation's
+  messages. A chat goes on with the back end it was held with. Chats are listed by the comparison
+  (controller + other controller), the program on screen (programs it was about: on screen when a
+  question was asked, or in a tool's `program` argument) or the controller - names ignoring case.
+  A Claude Code session that is gone ("No conversation found") is dropped, so the next question
+  starts fresh rather than failing again. Chats are the panel's own files: they never reach the
+  project or a controller; the user deletes them one at a time from the list.
 - **Messages sent mid-turn are never a stop.** AssistantViewModel queues them; ConversationSession
   takes them (IAssistantSink.TakeInterjection) at each tool-results step, the Claude Code back end
   gets them attached to the next tool result (RunTool), and what is left at the end of a turn runs

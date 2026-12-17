@@ -27,4 +27,17 @@ public interface IConversation
 
     /// <summary>Forgets the history: the next message starts a new chat.</summary>
     void Reset();
+
+    /// <summary>
+    /// What it takes to go on with this chat later - after a restart or an update (see
+    /// <see cref="ChatHistory"/>). Null for a chat that has not started. Opaque: only
+    /// <see cref="Resume"/> on the same kind of conversation reads it.
+    /// </summary>
+    string? Snapshot();
+
+    /// <summary>
+    /// Forgets the current history and goes on from <paramref name="snapshot"/>, a
+    /// <see cref="Snapshot"/> of the same kind of conversation. The next message continues it.
+    /// </summary>
+    void Resume(string snapshot);
 }
