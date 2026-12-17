@@ -958,7 +958,7 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
         SavedChat? picked = parameter switch
         {
             ChatHistoryItemViewModel row => row.Chat,
-            SavedChat chat => chat,
+            SavedChat saved => saved,
             _ => null,
         };
 
