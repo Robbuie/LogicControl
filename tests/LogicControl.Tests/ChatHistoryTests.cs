@@ -205,7 +205,7 @@ public class ChatHistoryTests
         yield return $$"""{"type":"system","subtype":"init","session_id":"{{session}}","mcp_servers":[{"name":"logiccontrol","status":"connected"}]}""";
         if (readProgram is not null)
         {
-            yield return $$"""{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__logiccontrol__list_routines","input":{"program":"{{readProgram}}"}}]}}""";
+            yield return $$$"""{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__logiccontrol__list_routines","input":{"program":"{{{readProgram}}}"}}]}}""";
             yield return """{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"MainRoutine","is_error":false}]}}""";
         }
 
@@ -214,7 +214,7 @@ public class ChatHistoryTests
             ["type"] = "assistant",
             ["message"] = new JsonObject { ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }) },
         }.ToJsonString();
-        yield return $$"""{"type":"result","subtype":"success","is_error":false,"session_id":"{{session}}","usage":{"input_tokens":10,"output_tokens":5}}""";
+        yield return $$$"""{"type":"result","subtype":"success","is_error":false,"session_id":"{{{session}}}","usage":{"input_tokens":10,"output_tokens":5}}""";
     }
 
     [Fact]
