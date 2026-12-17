@@ -56,7 +56,8 @@ src/LogicControl.Core/        engine - MUST NOT reference any UI assembly
     Assistant/                LogicTools (the AI's tool table), ClaudeClient (Messages API, SSE),
                               ConversationSession (tool-use loop), AssistantPrompt, McpServer,
                               ChatHistory (the panel's saved chats), ExportWorkspace + LogicTools.Exports.cs
-                              (a folder of exports: export= on read tools, compare_exports/lines, search_exports)
+                              (a folder of exports: export= on read tools, compare_exports/lines, search_exports),
+                              WorkspaceFiles + LogicTools.Files.cs (the files Claude writes, journalled for undo)
     Diagnostics/              rolling trace log, ported from NetControl
 src/LogicControl.App/         WPF shell
     Appearance/               NetControl's design system + this app's additions (bottom of Controls.xaml)
@@ -119,7 +120,7 @@ installer/                    Inno Setup script; tools/publish.ps1 builds exe + 
   are LC-PLT-*, planted in RobotCell.L5X and marked PLANT.
 - **Generic Ethernet module L5X is unverified** (ModuleFormats: CommMethod numbers, sizes in
   bytes). The first real import of a merged project with a module confirms or corrects it.
-- **The assistant changes drafts, its own notes, and the open L5X - never a controller or an .ACD.**
+- **The assistant changes drafts, its own notes, the open L5X and files in its folders - never a controller or an .ACD.**
   The user decided (Dec 2026) that the app should get work done rather than stop at proposals.
   Claude applies its drafts to the open export on its own (apply_drafts_to_project), but only
   through ProjectWriter, so every write has a checked backup and restore_project_backup undoes it.
@@ -156,9 +157,17 @@ installer/                    Inno Setup script; tools/publish.ps1 builds exe + 
   - the drafts (the --mcp host saves its own .lcdev after each change), and draft tools return the
     checker's verdict;
   - the notes;
-  - the open export, through ProjectWriter only.
+  - the open export, through ProjectWriter only;
+  - files in the workspace folder and the open export's folder, through WorkspaceFiles only - the
+    user decided (Dec 2026) that Claude may create, edit, copy, move and rename files there and
+    write drafts into any export there, without asking first. WorkspaceFiles refuses anything
+    outside those folders, on a network location (company policy) or inside .git; edits only text
+    files (exports change through ProjectWriter, never as text); never writes over a file by a copy
+    or move; never deletes (an undone new file is parked in the backups). Every write is backed up
+    and journalled in %LOCALAPPDATA%\LogicControl\backups\files (journal.json) and shows in the
+    chat with its change number (IToolHost.FilesChanged); undo_file_change undoes it, newest first.
 
-  No tool touches a controller, the .ACD, or any other file. A new tool that would write anywhere
+  No tool touches a controller, the .ACD, or any file outside those folders. A new tool that would write anywhere
   else needs the same treatment: a backup or undo first, a notice in the chat, and the user's say-so
   in this file.
 - **One tool table, three front ends**: the panel over the API (ConversationSession), the panel

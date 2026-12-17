@@ -1283,6 +1283,18 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
             "compare_exports" => $"Comparing {(Arg("from") is { Length: > 0 } f ? f : "the open project")} with {Arg("to")}",
             "compare_lines" => $"Comparing line {(Arg("line_a") is { Length: > 0 } la ? la : "A")} with line {(Arg("line_b") is { Length: > 0 } lb ? lb : "B")}",
             "search_exports" => $"Searching the exports for '{Arg("text")}'",
+            "list_files" => Arg("path") is { Length: > 0 } lp ? $"Listing {lp}" : "Listing the folder",
+            "read_file" => $"Reading {Arg("path")}",
+            "write_file" => $"Writing {Arg("path")}",
+            "edit_file" => $"Editing {Arg("path")}",
+            "copy_file" => $"Copying {Arg("from")} to {Arg("to")}",
+            "move_file" => $"Moving {Arg("from")} to {Arg("to")}",
+            "create_folder" => $"Creating folder {Arg("path")}",
+            "write_drafts_into_export" => $"Writing the drafts into {Arg("export")} (backup first)",
+            "write_import_files" => $"Writing import files to {Arg("folder")}",
+            "write_alarm_report" => $"Writing the alarm list to {Arg("path")}",
+            "list_file_changes" => "Listing the file changes",
+            "undo_file_change" => input.ValueKind == JsonValueKind.Object && input.TryGetProperty("number", out JsonElement n) ? $"Undoing file change #{n}" : "Undoing a file change",
             _ => name,
         };
 
@@ -1297,6 +1309,17 @@ public sealed class AssistantViewModel : ObservableObject, IToolHost, IAssistant
     ProjectAnalysis? IToolHost.Comparison => _main.Compare.Other;
 
     ExportWorkspace? IToolHost.Workspace => _main.Workspace.Folder is null ? null : _main.Workspace;
+
+    WorkspaceFiles? IToolHost.Files => _main.Files;
+
+    ProjectBackups? IToolHost.ExportBackups => _main.Backups;
+
+    void IToolHost.FilesChanged(string summary)
+    {
+        // Every write shows in the chat, with its number for undo; the folder line counts again.
+        Add(new ChatNoticeViewModel(summary));
+        _main.RefreshWorkspaceFolder();
+    }
 
     IReadOnlyList<ProjectAnalysis> IToolHost.OtherExports => [.. _main.SystemView.Others.Select(o => o.Analysis)];
 

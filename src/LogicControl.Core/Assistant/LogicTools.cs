@@ -35,7 +35,8 @@ public sealed partial class LogicTools(IToolHost host)
     /// <summary>The host, as the other part of this class (LogicTools.Exports.cs) uses it.</summary>
     private IToolHost Host => host;
 
-    public IReadOnlyList<ToolDefinition> Definitions { get; } = BuildDefinitions(host.CanOpenProjects, host.Memory is not null, host.CanWriteProject);
+    public IReadOnlyList<ToolDefinition> Definitions { get; } =
+        [.. BuildDefinitions(host.CanOpenProjects, host.Memory is not null, host.CanWriteProject), .. host.Files is null ? Enumerable.Empty<ToolDefinition>() : FileDefinitions()];
 
     /// <summary>Runs a tool. Never throws: a bad input or a missing project is an error result the model can read and correct.</summary>
     public ToolResult Execute(string name, JsonElement input)
@@ -84,6 +85,18 @@ public sealed partial class LogicTools(IToolHost host)
                 "compare_exports" => CompareExports(input),
                 "compare_lines" => CompareLines(input),
                 "search_exports" => SearchExports(input),
+                "list_files" => ListFiles(input),
+                "read_file" => ReadFile(input),
+                "write_file" => WriteFile(input),
+                "edit_file" => EditFile(input),
+                "copy_file" => CopyFile(input),
+                "move_file" => MoveFile(input),
+                "create_folder" => CreateFolder(input),
+                "write_drafts_into_export" => WriteDraftsIntoExport(input),
+                "write_import_files" => WriteImportFiles(input),
+                "write_alarm_report" => WriteAlarmReport(input),
+                "list_file_changes" => ListFileChanges(),
+                "undo_file_change" => UndoFileChange(input),
                 _ => ToolResult.Fail($"There is no tool called '{name}'."),
             };
 
@@ -1242,6 +1255,20 @@ public interface IToolHost
 
     /// <summary>Other exports open in the window beside the project - the System view's controllers.</summary>
     IReadOnlyList<ProjectAnalysis> OtherExports => [];
+
+    /// <summary>
+    /// The files Claude may create, change, copy and move - in the workspace folder and the open
+    /// export's folder, backed up and journalled so each can be undone - or null (no file tools).
+    /// </summary>
+    WorkspaceFiles? Files => null;
+
+    /// <summary>Where an export is backed up before drafts are written into it (write_drafts_into_export).</summary>
+    ProjectBackups? ExportBackups => null;
+
+    /// <summary>Called after a file tool wrote, moved or undid something, with a line to show the user.</summary>
+    void FilesChanged(string summary)
+    {
+    }
 
     /// <summary>Opens the other export to compare with; returns why not, or null.</summary>
     string? OpenComparison(string path) => "Comparisons are opened from the Compare tab.";

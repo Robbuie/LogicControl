@@ -64,12 +64,13 @@ public sealed class MainViewModel : ObservableObject
     /// <param name="backend">The assistant's back end as last chosen; null picks one (see AssistantViewModel).</param>
     /// <param name="claudeCode">Where and how to run Claude Code - the app's real one, or a test's.</param>
     /// <param name="recent">The recent-files list: recent.json in the app, memory by default.</param>
+    /// <param name="fileBackups">Where files Claude changes are backed up, with the journal that undoes them.</param>
     /// <param name="chats">The Claude panel's past chats: %LOCALAPPDATA%\LogicControl\chats in the app, memory by default.</param>
     public MainViewModel(
         IApiKeyStore? keys = null, Func<HttpMessageHandler?>? handler = null, string? model = null,
         AssistantBackend? backend = null, ClaudeCodeEnvironment? claudeCode = null, RecentFiles? recent = null,
         AcceptedFindings? accepted = null, ProjectMemory? memory = null, ProjectBackups? backups = null,
-        ChatHistory? chats = null)
+        ChatHistory? chats = null, string? fileBackups = null)
     {
         // The app gives the real folder; tests and anything else back up into the temp folder.
         Backups = backups ?? new ProjectBackups(Path.Combine(Path.GetTempPath(), "LogicControl", "backups"));
@@ -79,6 +80,11 @@ public sealed class MainViewModel : ObservableObject
         // Before the assistant: its tool table offers the memory tools only when there is a memory.
         Memory = memory ?? new ProjectMemory(null);
         Chats = chats ?? new ChatHistory(null);
+
+        // Before the assistant too: its tool table offers the file tools only when there are files.
+        Files = new WorkspaceFiles(
+            () => [Workspace.Folder, _filePath is null ? null : Path.GetDirectoryName(_filePath)],
+            fileBackups ?? Path.Combine(Path.GetTempPath(), "LogicControl", "backups", "files"));
         SystemView = new SystemViewModel(this);
         Compare = new CompareViewModel(this);
         Assistant = new AssistantViewModel(this, keys ?? new MemoryKeyStore(), handler, model, backend, claudeCode);
@@ -397,6 +403,12 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public bool HasWorkspaceFolder => Workspace.Folder is not null;
+
+    /// <summary>
+    /// What Claude may write: files in the workspace folder and the open export's folder, each
+    /// backed up and journalled so it can be undone (%LOCALAPPDATA%\LogicControl\backups\files).
+    /// </summary>
+    public WorkspaceFiles Files { get; }
 
     /// <summary>The Claude panel's line about the folder: which, and how many lines and exports.</summary>
     public string WorkspaceFolderText { get; private set; } = "No folder - Claude reads the open project (and a comparison) only.";

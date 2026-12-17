@@ -86,7 +86,8 @@ public partial class App : Application
             accepted: new AcceptedFindings(AcceptedFindings.DefaultPath),
             memory: new Core.Assistant.ProjectMemory(Core.Assistant.ProjectMemory.DefaultFolder),
             backups: new Core.Authoring.ProjectBackups(Core.Authoring.ProjectBackups.DefaultFolder),
-            chats: new Core.Assistant.ChatHistory(Core.Assistant.ChatHistory.DefaultFolder));
+            chats: new Core.Assistant.ChatHistory(Core.Assistant.ChatHistory.DefaultFolder),
+            fileBackups: Core.Assistant.WorkspaceFiles.DefaultFolder);
         viewModel.Assistant.ClaudeCodePathChanged += (_, _) =>
         {
             preferences.ClaudeCodePath = viewModel.Assistant.ClaudeCodeConfiguredPath;

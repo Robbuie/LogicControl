@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0 - Claude writes files
+
+- **Claude makes and changes files** in the workspace folder and the open export's folder, without
+  asking first: notes, checklists and tag lists (write_file, edit_file, read_file, list_files),
+  copies, moves, renames and new folders to organise exports by line (copy_file, move_file,
+  create_folder), Studio 5000 import files (write_import_files) and alarm workbooks
+  (write_alarm_report).
+- **Drafts into any export** there - another zone or line - with write_drafts_into_export: the same
+  checked backup and read-back as writing the open export, checked against that export.
+- **Every write is backed up, shown in the chat with a change number, and can be undone**
+  (list_file_changes, undo_file_change), after a restart too - the journal and backups are in
+  %LOCALAPPDATA%\LogicControl\backups\files. Nothing is deleted (an undone new file is moved
+  into the backups), a copy or move never writes over a file, exports are never edited as text,
+  and nothing is written on a network location, into .git, into an .ACD or to a controller.
+
 ## 0.8.0 - a folder of exports for Claude
 
 - **Open folder for Claude** (File menu, or Folder... in the Claude panel): a folder of L5X
