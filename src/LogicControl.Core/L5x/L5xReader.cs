@@ -144,11 +144,32 @@ public static class L5xReader
                 .Elements("Connection")
                 .Select(ReadConnection)
                 .ToList() ?? [],
+            TagComments = ReadModuleComments(communications),
             CommMethod = Int(communications, "CommMethod"),
             ConfigInstance = communications is null ? null
                 : FirstInt(communications, "ConfigCxnPoint") ?? FirstInt(e, "ConfigCxnPoint"),
             ConfigSize = communications is null ? null : FirstInt(communications, "ConfigSize"),
         };
+    }
+
+    private static Dictionary<string, OperandComments> ReadModuleComments(XElement? communications)
+    {
+        var found = new Dictionary<string, OperandComments>(StringComparer.OrdinalIgnoreCase);
+        foreach (XElement tag in communications?.Descendants().Where(e => e.Name.LocalName is "InputTag" or "OutputTag" or "ConfigTag") ?? [])
+        {
+            string suffix = tag.Name.LocalName switch
+            {
+                "InputTag" => Str(tag.Parent, "InputTagSuffix") ?? "I",
+                "OutputTag" => Str(tag.Parent, "OutputTagSuffix") ?? "O",
+                _ => "C",
+            };
+            if (ReadComments(tag) is { Count: > 0 } comments)
+            {
+                found.TryAdd(suffix, comments);
+            }
+        }
+
+        return found;
     }
 
     private static ConnectionInfo ReadConnection(XElement c) => new()

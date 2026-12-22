@@ -250,6 +250,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         Test.DraftsChanged();
         RefreshRoutine();
+        RefreshDescriptions();
     }
 
     private void RefreshRoutine(bool force = false)

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.0 - tag descriptions on the ladder
+
+- **Tag descriptions on the ladder**, above each contact and coil and under each operand in a box.
+  On by default; Descriptions on the Logic tab or Ctrl+D turns them off. The nearest one there is:
+  the member's own comment, its data type's or Add-On's, the tag's, and through an alias what it
+  stands for. Long ones are cut to fit; the tooltip has the whole text.
+- Comments on I/O points (Local:1:I.Data.3) are read from the export's modules, for the ladder and
+  the tooltips.
+
 ## 0.11.0 - try logic offline
 
 - **Try logic offline.** Test on the Logic tab (Ctrl+T) runs the open project on this PC, with your

@@ -1443,6 +1443,7 @@ public partial class MainWindow : Window
             + "  Ctrl+G\tGo to a rung, routine, Add-On or tag\n"
             + "  Alt+Left, Alt+Right\tBack, forward (or the mouse's side buttons)\n"
             + "  Double-click, F2\tEdit the rung in place\n"
+            + "  Ctrl+D\tTag descriptions on the ladder\n"
             + "  Ctrl+T\tTest the logic offline, on or off\n"
             + "  F8, F9\tIn a test: run or pause, scan once\n"
             + "  Ctrl+Enter, Esc\tKeep the rung you are editing, or leave it as it was\n"

@@ -1613,6 +1613,7 @@
     <Setter Property="HoverFill" Value="{DynamicResource bg-3}" />
     <Setter Property="MarkFill" Value="{DynamicResource row-warn}" />
     <Setter Property="ProblemBrush" Value="{DynamicResource bad}" />
+    <Setter Property="DescriptionBrush" Value="{DynamicResource txt-2}" />
     <Setter Property="OnBrush" Value="{DynamicResource good}" />
     <Setter Property="OnFill" Value="{DynamicResource row-good}" />
     <Setter Property="WarnBrush" Value="{DynamicResource warn}" />

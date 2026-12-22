@@ -38,6 +38,10 @@ public sealed class LadderRungView : FrameworkElement
     public static readonly DependencyProperty DescribeProperty = DependencyProperty.Register(
         nameof(Describe), typeof(Func<string, string?>), typeof(LadderRungView));
 
+    public static readonly DependencyProperty DescriptionsProperty = Register(nameof(Descriptions), typeof(Func<string, string?>), null, measure: true);
+
+    public static readonly DependencyProperty DescriptionBrushProperty = Register(nameof(DescriptionBrush), typeof(Brush), Brushes.Gray);
+
     public static readonly DependencyProperty MarkedOperandProperty = Register(nameof(MarkedOperand), typeof(string), null);
 
     public static readonly DependencyProperty MarkFillProperty = Register(nameof(MarkFill), typeof(Brush), Brushes.Transparent);
@@ -126,6 +130,15 @@ public sealed class LadderRungView : FrameworkElement
         set => SetValue(DescribeProperty, value);
     }
 
+    /// <summary>What a tag is described as, written on the rung; null draws no descriptions.</summary>
+    public Func<string, string?>? Descriptions
+    {
+        get => (Func<string, string?>?)GetValue(DescriptionsProperty);
+        set => SetValue(DescriptionsProperty, value);
+    }
+
+    public Brush DescriptionBrush { get => (Brush)GetValue(DescriptionBrushProperty); set => SetValue(DescriptionBrushProperty, value); }
+
     /// <summary>The operand being followed, marked on every rung that has it.</summary>
     public string? MarkedOperand
     {
@@ -199,7 +212,7 @@ public sealed class LadderRungView : FrameworkElement
 
         if (_diagram is null || Math.Abs(_laidOutWidth - width) > 0.5)
         {
-            _diagram = LadderLayout.Arrange(_rung, MeasureText, Shapes, minWidth: Math.Max(0, width - 1), valueWidth: ValueWidth());
+            _diagram = LadderLayout.Arrange(_rung, MeasureText, Shapes, minWidth: Math.Max(0, width - 1), valueWidth: ValueWidth(), descriptions: Descriptions);
             _laidOutWidth = width;
         }
 
@@ -380,6 +393,14 @@ public sealed class LadderRungView : FrameworkElement
         double cx = (e.Symbol.X + e.Symbol.Right) / 2;
         Brush brush = ReferenceEquals(e, _hover) ? AccentBrush : InkBrush;
         DrawCentred(dc, e.Label, brush, cx, e.Symbol.Y - FontSize - 5, dpi, small: false);
+
+        LadderMetrics m = LadderMetrics.Default;
+        double y = e.Symbol.Y - m.LabelHeight - e.Description.Count * m.DescriptionHeight;
+        foreach (string line in e.Description)
+        {
+            DrawCentred(dc, line, DescriptionBrush, cx, y, dpi, small: true);
+            y += m.DescriptionHeight;
+        }
     }
 
     private void DrawBox(DrawingContext dc, LadderElement e, Pen accent, SimRungState? state, Pen warn, double dpi)
@@ -395,7 +416,7 @@ public sealed class LadderRungView : FrameworkElement
 
         foreach (LadderBoxRow row in e.Rows)
         {
-            double y = box.Y + m.BoxTitleHeight + row.Index * m.BoxRowHeight;
+            double y = box.Y + row.Top;
             if (IsMarked(row.Value))
             {
                 dc.DrawRectangle(MarkFill, null, new Rect(box.X + 1, y, Math.Max(0, box.Width - 2), m.BoxRowHeight));
@@ -407,6 +428,11 @@ public sealed class LadderRungView : FrameworkElement
             if (hot)
             {
                 value.SetTextDecorations(TextDecorations.Underline);
+            }
+
+            if (row.Description is { } about)
+            {
+                dc.DrawText(Format(about, DescriptionBrush, dpi, FontSize * m.DescriptionScale), new Point(box.X + m.BoxPad, y + m.BoxRowHeight - 1));
             }
 
             dc.DrawText(name, new Point(box.X + m.BoxPad, y));
@@ -440,7 +466,7 @@ public sealed class LadderRungView : FrameworkElement
             return;
         }
 
-        FormattedText f = Format(text, brush, dpi, small ? FontSize * 0.85 : FontSize);
+        FormattedText f = Format(text, brush, dpi, small ? FontSize * LadderMetrics.Default.DescriptionScale : FontSize);
         dc.DrawText(f, new Point(cx - f.WidthIncludingTrailingWhitespace / 2, y));
     }
 
@@ -531,12 +557,8 @@ public sealed class LadderRungView : FrameworkElement
         return operand is null ? about : $"{operand}\n\n{about}";
     }
 
-    private static LadderBoxRow? RowAt(LadderElement box, double y)
-    {
-        LadderMetrics m = LadderMetrics.Default;
-        int index = (int)Math.Floor((y - box.Symbol.Y - m.BoxTitleHeight) / m.BoxRowHeight);
-        return index >= 0 && index < box.Rows.Count ? box.Rows[index] : null;
-    }
+    private static LadderBoxRow? RowAt(LadderElement box, double y) =>
+        box.Rows.FirstOrDefault(r => y >= box.Symbol.Y + r.Top && y < box.Symbol.Y + r.Top + r.Height);
 
     private LadderTarget? TargetOf(LadderElement? element, LadderBoxRow? row)
     {
@@ -586,7 +608,7 @@ public sealed class LadderRungView : FrameworkElement
             }
         }
 
-        if (e.Property == TextProperty || e.Property == ShapesProperty || e.Property == LiveProperty || e.Property == FontFamilyProperty
+        if (e.Property == TextProperty || e.Property == ShapesProperty || e.Property == LiveProperty || e.Property == DescriptionsProperty || e.Property == FontFamilyProperty
             || e.Property == FontSizeProperty)
         {
             view._diagram = null;

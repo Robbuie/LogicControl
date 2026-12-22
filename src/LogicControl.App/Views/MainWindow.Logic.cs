@@ -51,6 +51,7 @@ public partial class MainWindow
             vm.SelectedTab = MainViewModel.LogicTab;
             vm.Test.ToggleCommand.Execute(null);
         });
+        Bind(Key.D, ModifierKeys.Control, vm => vm.ShowDescriptions = !vm.ShowDescriptions);
         Bind(Key.F8, ModifierKeys.None, vm => RunIfAble(vm.Test.RunCommand));
         Bind(Key.F9, ModifierKeys.None, vm => RunIfAble(vm.Test.ScanCommand));
 

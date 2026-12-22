@@ -21,6 +21,11 @@ public sealed class LogicReferences
     private readonly Dictionary<string, RoutineInfo> _routines = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, AoiInfo> _aois = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly Dictionary<string, DataTypeInfo> _types = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The descriptions on I/O points, by the module tag's name.</summary>
+    private readonly Dictionary<string, OperandComments> _moduleComments = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Each routine's place in the project, to list uses in.</summary>
     private readonly Dictionary<string, int> _order = new(StringComparer.OrdinalIgnoreCase);
 
@@ -44,6 +49,22 @@ public sealed class LogicReferences
             foreach (TagInfo tag in aoi.Parameters.Concat(aoi.LocalTags))
             {
                 _tags.TryAdd($"{aoi.Name}.{tag.Name}", tag);
+            }
+        }
+
+        foreach (DataTypeInfo type in _project.DataTypes)
+        {
+            _types.TryAdd(type.Name, type);
+        }
+
+        Dictionary<string, ModuleInfo> modules = _project.Modules
+            .GroupBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        foreach (ModuleInfo module in modules.Values)
+        {
+            foreach ((string suffix, OperandComments comments) in module.TagComments)
+            {
+                _moduleComments.TryAdd($"{ModuleTags.PrefixOf(module, modules)}:{suffix}", comments);
             }
         }
 
@@ -102,7 +123,7 @@ public sealed class LogicReferences
         List<ReferenceHit> sorted = [.. hits.Distinct().OrderBy(h => _order.GetValueOrDefault(h.Use.Routine, int.MaxValue)).ThenBy(h => h.Use.Location)];
 
         TagInfo? tag = _tags.GetValueOrDefault(key);
-        return new OperandReferences(key, operand, tag, DescriptionOf(tag, rest), Same(asked.Key, key) ? null : Text(asked), sorted);
+        return new OperandReferences(key, operand, tag, DescriptionAt(new Address(key, rest)), Same(asked.Key, key) ? null : Text(asked), sorted);
 
         void Collect(string from, string prefix)
         {
@@ -214,21 +235,123 @@ public sealed class LogicReferences
         return at;
     }
 
-    /// <summary>The comment on the exact member, then on the nearest thing around it, then the tag's own.</summary>
-    private static string? DescriptionOf(TagInfo? tag, string rest)
+    /// <summary>
+    /// The description an operand has in Studio 5000, or null: what to write beside it on a rung.
+    /// Only for an operand that is one tag, or a part of one - not a literal or an expression.
+    /// </summary>
+    public string? DescriptionOf(RoutineInfo? routine, string? operand)
     {
-        for (string at = rest; tag is not null && at.Length > 0;)
+        string bare = string.Concat((operand ?? string.Empty).Where(c => !char.IsWhiteSpace(c)));
+        return TagReference.FullNames(bare).FirstOrDefault() is { } span && span.Path.Length == bare.Length
+            && _xref.KeyOf(routine?.Owner, routine?.OwnerIsAoi ?? false, span.BaseName) is { } key
+            ? DescriptionAt(new Address(key, span.Path[span.BaseName.Length..]))
+            : null;
+    }
+
+    /// <summary>
+    /// The nearest description there is. First one on exactly this: the tag's own comment on the
+    /// member, or its data type's. Then, step by step, on what it is part of. At each step an alias's
+    /// own comes before that of what it stands for.
+    /// </summary>
+    private string? DescriptionAt(Address own)
+    {
+        Address target = Follow(own);
+        bool alias = !Same(target.Key, own.Key);
+        List<string> steps = Steps(target.Rest);
+
+        // An alias stands for a part already: the last steps of the target are the ones it was asked with.
+        int asked = Steps(own.Rest).Count;
+        for (int up = 0; up <= steps.Count; up++)
         {
-            if (tag.Comments.TryGetValue(at, out string? text))
+            if (up <= asked && Exactly(own.Key, Steps(own.Rest)[..^up]) is { } mine)
             {
-                return text;
+                return mine;
             }
 
-            int cut = Math.Max(at.LastIndexOf('.'), at.LastIndexOf('['));
-            at = cut <= 0 ? string.Empty : at[..cut];
+            if (alias && Exactly(target.Key, steps[..^up]) is { } its)
+            {
+                return its;
+            }
         }
 
-        return tag?.Description;
+        return null;
+    }
+
+    private string? Exactly(string key, List<string> steps)
+    {
+        string rest = string.Concat(steps);
+        TagInfo? tag = _tags.GetValueOrDefault(key);
+        if (tag is null)
+        {
+            return _moduleComments.GetValueOrDefault(key)?.TryGetValue(rest, out string? point) == true ? point : null;
+        }
+
+        if (steps.Count == 0)
+        {
+            return tag.Description;
+        }
+
+        return tag.Comments.TryGetValue(rest, out string? text) ? text : MemberDescription(tag.DataType, steps);
+    }
+
+    /// <summary>What the data type or Add-On says about a member, for <c>.Station[2].Ready</c> of a tag of it.</summary>
+    private string? MemberDescription(string? type, List<string> steps)
+    {
+        string? text = null;
+        foreach (string step in steps)
+        {
+            text = null;
+            if (step[0] == '[')
+            {
+                continue;
+            }
+
+            if (type is null)
+            {
+                return null;
+            }
+
+            string name = step[1..];
+            if (_types.GetValueOrDefault(type)?.Members.FirstOrDefault(m => Same(m.Name, name)) is { } member)
+            {
+                (type, text) = (member.DataType, member.Description);
+            }
+            else if (_tags.GetValueOrDefault($"{type}.{name}") is { } parameter && _aois.ContainsKey(type))
+            {
+                (type, text) = (parameter.DataType, parameter.Description);
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        return text;
+    }
+
+    /// <summary>".Station[Idx.X].Ready" as ".Station", "[Idx.X]", ".Ready".</summary>
+    private static List<string> Steps(string rest)
+    {
+        var steps = new List<string>();
+        int start = 0;
+        int depth = 0;
+        for (int i = 0; i < rest.Length; i++)
+        {
+            if (depth == 0 && i > start && rest[i] is ('.' or '['))
+            {
+                steps.Add(rest[start..i]);
+                start = i;
+            }
+
+            depth += rest[i] switch { '[' => 1, ']' => -1, _ => 0 };
+        }
+
+        if (start < rest.Length)
+        {
+            steps.Add(rest[start..]);
+        }
+
+        return steps;
     }
 
     private string Text(Address at) => (_tags.GetValueOrDefault(at.Key)?.Name ?? at.Key) + at.Rest;
@@ -242,7 +365,7 @@ public sealed class LogicReferences
 /// <summary>An operand looked up: what it is and every use of the tag it belongs to.</summary>
 /// <param name="Key">The tag's qualified name, or a module tag's own name.</param>
 /// <param name="Operand">What was asked about, as written: <c>Robot.Ready</c>.</param>
-/// <param name="Description">The member's own description when it has one, otherwise the tag's.</param>
+/// <param name="Description">The nearest description there is: the member's own, its data type's, or the tag's.</param>
 /// <param name="AliasOf">What the tag finally stands for, when it is an alias.</param>
 /// <param name="Hits">Every use of the tag and its aliases, in project order.</param>
 public sealed record OperandReferences(

@@ -18,18 +18,20 @@ namespace LogicControl.Core.Logic;
 public static class LadderLayout
 {
     /// <param name="valueWidth">Room kept in every box row for the operand's value, when a test shows them. Fixed, so a rung does not move as values change.</param>
+    /// <param name="descriptions">What a tag is described as, written above contacts and coils and under box rows; null leaves descriptions out.</param>
     public static LadderDiagram Arrange(
         LadderRung rung,
         Func<string, double> measure,
         Func<string, InstructionShape?>? shapes = null,
         LadderMetrics? metrics = null,
         double minWidth = 0,
-        double valueWidth = 0)
+        double valueWidth = 0,
+        Func<string, string?>? descriptions = null)
     {
         ArgumentNullException.ThrowIfNull(rung);
         ArgumentNullException.ThrowIfNull(measure);
 
-        var context = new Context(measure, shapes ?? InstructionSignatures.Find, metrics ?? LadderMetrics.Default, valueWidth);
+        var context = new Context(measure, shapes ?? InstructionSignatures.Find, metrics ?? LadderMetrics.Default, valueWidth, descriptions);
         LadderMetrics m = context.Metrics;
 
         Size root = context.Measure(rung.Root);
@@ -83,14 +85,74 @@ public static class LadderLayout
         return new LadderDiagram(right, height, wireY, wires, elements);
     }
 
+    /// <summary>Breaks a description into lines no wider than <paramref name="width"/>; what does not fit in <paramref name="most"/> of them ends in "...".</summary>
+    internal static IReadOnlyList<string> Wrap(string? text, double width, int most, Func<string, double> measure)
+    {
+        // The line breaks typed in Studio 5000 suit its own column; the words are wrapped to this one.
+        string[] words = (text ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var lines = new List<string>();
+        string line = string.Empty;
+        for (int i = 0; i < words.Length; i++)
+        {
+            string longer = line.Length == 0 ? words[i] : $"{line} {words[i]}";
+            if (measure(longer) <= width)
+            {
+                line = longer;
+                continue;
+            }
+
+            if (lines.Count == most - 1)
+            {
+                // The last line there is room for: as much of the rest as fits.
+                string rest = longer;
+                while (rest.Length > 0 && measure(rest + "...") > width)
+                {
+                    rest = rest[..^1];
+                }
+
+                lines.Add(rest.TrimEnd() + "...");
+                return lines;
+            }
+
+            if (line.Length == 0)
+            {
+                // One word wider than a line is cut where it has to be.
+                int fits = words[i].Length;
+                while (fits > 1 && measure(words[i][..fits]) > width)
+                {
+                    fits--;
+                }
+
+                lines.Add(words[i][..fits]);
+                words[i] = words[i][fits..];
+            }
+            else
+            {
+                lines.Add(line);
+                line = string.Empty;
+            }
+
+            i--;
+        }
+
+        if (line.Length > 0)
+        {
+            lines.Add(line);
+        }
+
+        return lines;
+    }
+
     private readonly record struct Size(double Width, double Above, double Below)
     {
         public double Height => Above + Below;
     }
 
-    private sealed class Context(Func<string, double> measure, Func<string, InstructionShape?> shapes, LadderMetrics metrics, double valueWidth)
+    private sealed class Context(Func<string, double> measure, Func<string, InstructionShape?> shapes, LadderMetrics metrics, double valueWidth, Func<string, string?>? descriptions)
     {
         private readonly Dictionary<object, Size> _sizes = new(ReferenceEqualityComparer.Instance);
+
+        private readonly Dictionary<Instruction, IReadOnlyList<string>[]> _described = new(ReferenceEqualityComparer.Instance);
 
         private int _nets;
 
@@ -158,6 +220,27 @@ public static class LadderLayout
             return new Size(width + Metrics.BranchLead * 2, above, Math.Max(total - above, Metrics.MinBelow));
         }
 
+        /// <summary>Each operand's description as the lines it is drawn in; none for an operand without one.</summary>
+        private IReadOnlyList<string>[] Described(Instruction instruction, bool box)
+        {
+            if (_described.TryGetValue(instruction, out IReadOnlyList<string>[]? known))
+            {
+                return known;
+            }
+
+            var lines = new IReadOnlyList<string>[instruction.Operands.Count];
+            for (int i = 0; i < lines.Length; i++)
+            {
+                // The first operand of these is the name of a place in the logic, which a tag may share.
+                bool isName = i == 0 && instruction.Mnemonic.ToUpperInvariant() is "JSR" or "JMP" or "LBL";
+                string? text = isName || (!box && i > 0) ? null : descriptions?.Invoke(instruction.Operands[i]);
+                lines[i] = Wrap(text, box ? Metrics.BoxDescriptionWidth : Metrics.DescriptionWidth, box ? 1 : Metrics.DescriptionLines,
+                    t => measure(t) * Metrics.DescriptionScale);
+            }
+
+            return _described[instruction] = lines;
+        }
+
         private Size MeasureInstruction(Instruction instruction)
         {
             InstructionShape shape = ShapeOf(instruction);
@@ -167,22 +250,37 @@ public static class LadderLayout
             {
                 string label = Label(instruction);
                 double textWidth = Math.Max(measure(label), measure(instruction.Mnemonic));
+                IReadOnlyList<string> lines = Described(instruction, box: false).FirstOrDefault() ?? [];
+                foreach (string line in lines)
+                {
+                    textWidth = Math.Max(textWidth, measure(line) * m.DescriptionScale);
+                }
+
                 double w = Math.Max(m.SymbolWidth, textWidth) + m.ElementPad * 2;
-                return new Size(w, m.LabelHeight + m.SymbolHeight / 2, m.SymbolHeight / 2 + m.LabelHeight);
+                return new Size(w, lines.Count * m.DescriptionHeight + m.LabelHeight + m.SymbolHeight / 2, m.SymbolHeight / 2 + m.LabelHeight);
             }
 
+            IReadOnlyList<string>[] described = Described(instruction, box: true);
             double rowsWidth = measure(instruction.Mnemonic) + m.BoxPad * 2;
             for (int i = 0; i < instruction.Operands.Count; i++)
             {
                 double row = measure(shape.NameOf(i)) + m.BoxColumnGap + measure(instruction.Operands[i]) + valueWidth + m.BoxPad * 2;
                 rowsWidth = Math.Max(rowsWidth, row);
+                foreach (string line in described[i])
+                {
+                    rowsWidth = Math.Max(rowsWidth, measure(line) * m.DescriptionScale + m.BoxPad * 2);
+                }
             }
 
             double boxWidth = Math.Max(m.MinBoxWidth, rowsWidth);
-            double boxHeight = m.BoxTitleHeight + instruction.Operands.Count * m.BoxRowHeight + m.BoxPad;
+            double boxHeight = BoxHeight(instruction);
             double anchor = m.BoxTopGap + m.BoxTitleHeight / 2;
             return new Size(boxWidth + m.ElementPad * 2, anchor, m.BoxTopGap + boxHeight - anchor + m.BoxBottomGap);
         }
+
+        private double BoxHeight(Instruction instruction) =>
+            Metrics.BoxTitleHeight + instruction.Operands.Count * Metrics.BoxRowHeight + Metrics.BoxPad
+            + Described(instruction, box: true).Sum(l => l.Count) * Metrics.DescriptionHeight;
 
         public double Arrange(LadderNode node, double x, double wireY, List<LadderWire> wires, List<LadderElement> elements, ref int net)
         {
@@ -267,18 +365,27 @@ public static class LadderLayout
 
                 return new LadderElement(
                     instruction, shape, new LadderRect(x, top, size.Width, size.Height), symbol, wireY,
-                    Label(instruction), Glyph(instruction.Mnemonic), []);
+                    Label(instruction), Glyph(instruction.Mnemonic), [])
+                {
+                    Description = Described(instruction, box: false).FirstOrDefault() ?? [],
+                };
             }
 
             var box = new LadderRect(
                 x + m.ElementPad,
                 top + m.BoxTopGap,
                 size.Width - m.ElementPad * 2,
-                m.BoxTitleHeight + instruction.Operands.Count * m.BoxRowHeight + m.BoxPad);
+                BoxHeight(instruction));
 
-            List<LadderBoxRow> rows = instruction.Operands
-                .Select((operand, i) => new LadderBoxRow(shape.NameOf(i), operand, i))
-                .ToList();
+            IReadOnlyList<string>[] described = Described(instruction, box: true);
+            var rows = new List<LadderBoxRow>();
+            double at = m.BoxTitleHeight;
+            for (int i = 0; i < instruction.Operands.Count; i++)
+            {
+                double height = m.BoxRowHeight + described[i].Count * m.DescriptionHeight;
+                rows.Add(new LadderBoxRow(shape.NameOf(i), instruction.Operands[i], i) { Top = at, Height = height, Description = described[i].FirstOrDefault() });
+                at += height;
+            }
 
             return new LadderElement(
                 instruction, shape, new LadderRect(x, top, size.Width, size.Height), box, wireY,
@@ -342,6 +449,19 @@ public sealed record LadderMetrics
 
     /// <summary>Height of the tag name above a contact or coil.</summary>
     public double LabelHeight { get; init; } = 18;
+
+    /// <summary>One line of a description, in type <see cref="DescriptionScale"/> times the label's.</summary>
+    public double DescriptionHeight { get; init; } = 14;
+
+    public double DescriptionScale { get; init; } = 0.85;
+
+    /// <summary>Where a contact's or coil's description wraps, and how many lines of it are drawn.</summary>
+    public double DescriptionWidth { get; init; } = 140;
+
+    public int DescriptionLines { get; init; } = 3;
+
+    /// <summary>The most a one-line description in a box may widen it to.</summary>
+    public double BoxDescriptionWidth { get; init; } = 240;
 
     public double SymbolWidth { get; init; } = 30;
 
@@ -425,8 +545,20 @@ public sealed record LadderElement(
 
     public int NetOut { get; init; }
 
+    /// <summary>The lines of a contact's or coil's description, drawn above its label.</summary>
+    public IReadOnlyList<string> Description { get; init; } = [];
+
     public bool IsBox => Shape.Symbol is LadderSymbol.InputBox or LadderSymbol.OutputBox;
 }
 
 /// <summary>A box row: the operand's name, what is passed, and its index in the call.</summary>
-public sealed record LadderBoxRow(string Name, string Value, int Index);
+public sealed record LadderBoxRow(string Name, string Value, int Index)
+{
+    /// <summary>Where it starts, from the top of the box.</summary>
+    public double Top { get; init; }
+
+    public double Height { get; init; }
+
+    /// <summary>One line under the operand, or null.</summary>
+    public string? Description { get; init; }
+}

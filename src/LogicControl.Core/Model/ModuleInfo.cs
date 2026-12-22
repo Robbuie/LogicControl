@@ -42,6 +42,12 @@ public sealed record ModuleInfo
 
     public string? Description { get; init; }
 
+    /// <summary>
+    /// The descriptions people give its points - <c>.Data.3</c> - by the suffix of the tag they are
+    /// on: I, O or C.
+    /// </summary>
+    public IReadOnlyDictionary<string, OperandComments> TagComments { get; init; } = new Dictionary<string, OperandComments>();
+
     public IReadOnlyList<PortInfo> Ports { get; init; } = [];
 
     public IReadOnlyList<ConnectionInfo> Connections { get; init; } = [];

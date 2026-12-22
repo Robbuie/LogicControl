@@ -410,6 +410,7 @@
         <Separator />
         <MenuItem Header="Draw rungs as l_adder" IsCheckable="True" IsChecked="{Binding ShowLadder, Mode=TwoWay}" InputGestureText="Ctrl+L"
                   ToolTip="Off shows the neutral text Studio 5000 stores" />
+        <MenuItem Header="Tag descriptions on the _ladder" IsCheckable="True" IsChecked="{Binding ShowDescriptions, Mode=TwoWay}" InputGestureText="Ctrl+D" />
         <Separator />
         <MenuItem Header="Ask Claude to e_xplain this routine" IsEnabled="{Binding HasRoutine}"
                   Command="{Binding Assistant.AskCommand}"
@@ -1145,6 +1146,9 @@
                 <CheckBox DockPanel.Dock="Right" Content="Show original" IsChecked="{Binding ShowOriginal, Mode=TwoWay}" Margin="10,0,0,0"
                           VerticalAlignment="Center" Visibility="{Binding RoutineHasEdits, Converter={StaticResource BoolToVisible}}"
                           ToolTip="Show the project's own routine instead of your edited version" />
+                <CheckBox DockPanel.Dock="Right" Content="Descriptions" IsChecked="{Binding ShowDescriptions, Mode=TwoWay}" Margin="10,0,0,0"
+                          VerticalAlignment="Center" Visibility="{Binding LadderVisible, Converter={StaticResource BoolToVisible}}"
+                          ToolTip="Write what each tag is above it on the ladder (Ctrl+D)" />
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
                             Visibility="{Binding Routine.IsLadder, Converter={StaticResource BoolToVisible}, FallbackValue=Collapsed}">
                   <RadioButton Style="{StaticResource SegmentToggle}" Tag="first" Content="Ladder" GroupName="LogicMode"
@@ -1323,6 +1327,7 @@
                                                     Tick="{Binding DataContext.Test.Tick, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                     Shapes="{Binding DataContext.Routine.Shapes, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                     Describe="{Binding DataContext.DescribeOperand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                    Descriptions="{Binding DataContext.Descriptions, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                     MarkedOperand="{Binding DataContext.References.Operand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                     WriterCommand="{Binding DataContext.GoToWriterCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                     FollowCommand="{Binding DataContext.FollowCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" />

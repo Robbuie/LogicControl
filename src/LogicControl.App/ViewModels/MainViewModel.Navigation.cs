@@ -1,5 +1,6 @@
 using LogicControl.App.Composition;
 using LogicControl.Core.Analysis;
+using LogicControl.Core.Authoring;
 using LogicControl.Core.Logic;
 using LogicControl.Core.Model;
 using LogicControl.Core.Simulation;
@@ -53,6 +54,56 @@ public sealed partial class MainViewModel
 
     /// <summary>What an operand is, for its tooltip.</summary>
     public Func<string, string?> DescribeOperand => operand => _logic?.Describe(_routine?.Routine, operand);
+
+    /// <summary>Tag descriptions written on the ladder.</summary>
+    public bool ShowDescriptions
+    {
+        get => _showDescriptions;
+        set
+        {
+            if (SetProperty(ref _showDescriptions, value))
+            {
+                OnPropertyChanged(nameof(Descriptions));
+            }
+        }
+    }
+
+    /// <summary>What a rung writes beside an operand, or null when descriptions are off. A new one each time makes the rungs ask again.</summary>
+    public Func<string, string?>? Descriptions => _showDescriptions ? operand => DescriptionOf(operand) : null;
+
+    private bool _showDescriptions = true;
+
+    private string _describedDrafts = string.Empty;
+
+    /// <summary>The project's, or for a tag that is only drafted so far, the draft's.</summary>
+    private string? DescriptionOf(string operand)
+    {
+        if (_routine?.Routine is not { } routine)
+        {
+            return null;
+        }
+
+        if (_logic?.DescriptionOf(routine, operand) is { } text)
+        {
+            return text;
+        }
+
+        TagDraft? tag = routine.OwnerIsAoi ? null
+            : Develop.Set.Tags.Where(t => Same(t.Name, operand) && (t.Program is null || Same(t.Program, routine.Owner)))
+                .OrderBy(t => t.Program is null).FirstOrDefault();
+        return tag?.Description is { Length: > 0 } drafted ? drafted : null;
+    }
+
+    /// <summary>A drafted tag was described or added: the rungs on screen say so.</summary>
+    private void RefreshDescriptions()
+    {
+        string now = string.Join('\n', Develop.Set.Tags.Select(t => $"{t.Program}.{t.Name} {t.Description}"));
+        if (now != _describedDrafts)
+        {
+            _describedDrafts = now;
+            OnPropertyChanged(nameof(Descriptions));
+        }
+    }
 
     /// <summary>One line on the Logic tab: why a jump went nowhere, or what an edit did.</summary>
     public string? LogicMessage
@@ -392,6 +443,7 @@ public sealed partial class MainViewModel
         }
 
         NotifyTravel();
+        OnPropertyChanged(nameof(Descriptions));
     }
 
     private string? _controller;
