@@ -2,6 +2,7 @@ using LogicControl.App.Composition;
 using LogicControl.Core.Analysis;
 using LogicControl.Core.Logic;
 using LogicControl.Core.Model;
+using LogicControl.Core.Simulation;
 
 namespace LogicControl.App.ViewModels;
 
@@ -22,6 +23,9 @@ public sealed partial class MainViewModel
     /// <summary>The cross-reference docked under the logic.</summary>
     public ReferencesViewModel References { get; private set; } = null!;
 
+    /// <summary>Test mode: the logic run on this PC, with its state drawn on the rungs.</summary>
+    public TestViewModel Test { get; private set; } = null!;
+
     /// <summary>The Ctrl+G box.</summary>
     public GoToViewModel GoTo { get; private set; } = null!;
 
@@ -40,6 +44,9 @@ public sealed partial class MainViewModel
     public RelayCommand NextUseCommand { get; private set; } = null!;
 
     public RelayCommand PreviousUseCommand { get; private set; } = null!;
+
+    /// <summary>Opens the rung a "not simulated" row is about.</summary>
+    public RelayParameterCommand GoToIssueCommand { get; private set; } = null!;
 
     /// <summary>Lists what calls the routine on screen.</summary>
     public RelayCommand ShowCallersCommand { get; private set; } = null!;
@@ -68,6 +75,16 @@ public sealed partial class MainViewModel
     private void BuildLogicCommands()
     {
         References = new ReferencesViewModel(() => _logic);
+        Test = new TestViewModel(() => _analysis?.Project, () => Develop.Set, () => _routine, () => _showOriginal && RoutineHasEdits);
+        Test.PropertyChanged += (_, e) =>
+        {
+            // The state is drawn on the ladder; the neutral text has nowhere to show it.
+            if (e.PropertyName == nameof(TestViewModel.IsOn) && Test.IsOn)
+            {
+                ShowLadder = true;
+            }
+        };
+        GoToIssueCommand = new RelayParameterCommand(o => GoToIssue(o as SimIssue), o => o is SimIssue);
         GoTo = new GoToViewModel(() => _analysis, () => _routine?.Routine, GoToItem);
         BackCommand = new RelayCommand(() => Travel(_back, _forward), () => _back.Count > 0);
         ForwardCommand = new RelayCommand(() => Travel(_forward, _back), () => _forward.Count > 0);
@@ -111,10 +128,44 @@ public sealed partial class MainViewModel
         {
             Visit(called, null);
         }
-        else if (target?.Operand is { } operand)
+        else if (target?.Operand is { } operand && !(Test.IsOn && Drive(operand)))
         {
             CrossReferenceOf(operand);
         }
+    }
+
+    /// <summary>A click in a test: turns the bit over, and says so when the logic will write it again.</summary>
+    private bool Drive(string operand)
+    {
+        if (!Test.Click(operand))
+        {
+            return false;
+        }
+
+        if (Test.PointOf(operand) is { IsBool: true, IsForced: false }
+            && _logic?.Find(_routine?.Routine, operand) is { } found && found.Hits.Any(h => h.Overlaps && h.Use.Access == TagAccess.Write))
+        {
+            Test.Message += " Logic writes it, so a scan can change it back; right-click to force it.";
+        }
+
+        return true;
+    }
+
+    private void GoToIssue(SimIssue? issue)
+    {
+        if (issue is null)
+        {
+            return;
+        }
+
+        if (_logic?.Routine(issue.Routine) is not { } routine)
+        {
+            LogicMessage = $"{issue.Routine} is only in your drafts so far; see it on the Develop tab.";
+            return;
+        }
+
+        Visit(routine, null);
+        ShowDraftRung(issue.Rung);
     }
 
     /// <summary>Follows a name in a line of structured text: a routine after JSR, otherwise a tag.</summary>
@@ -333,6 +384,7 @@ public sealed partial class MainViewModel
         LogicMessage = null;
         GoTo.IsOpen = false;
         References.Clear();
+        Test.Reset(keepWatches: same);
         if (!same)
         {
             _back.Clear();
@@ -347,6 +399,7 @@ public sealed partial class MainViewModel
     private void OnRoutineChanged()
     {
         SelectInOrganizer();
+        Test.RoutineChanged();
         ShowCallersCommand.NotifyCanExecuteChanged();
         NotifyRungEditCommands();
     }

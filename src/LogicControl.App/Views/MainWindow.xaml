@@ -403,6 +403,11 @@
                   IsEnabled="{Binding RoutineHasEdits}" Click="OnShowTab" Tag="5"
                   ToolTip="Show the project's own routine instead of your edited version" />
         <Separator />
+        <MenuItem Header="_Test this logic offline" IsCheckable="True" IsChecked="{Binding Test.IsOn, Mode=TwoWay}" IsEnabled="{Binding HasProject}"
+                  Click="OnShowTab" Tag="5" InputGestureText="Ctrl+T" ToolTip="Run it on this PC, with your edits in it. No controller and no I/O." />
+        <MenuItem Header="R_un or pause the test" Command="{Binding Test.RunCommand}" InputGestureText="F8" />
+        <MenuItem Header="_Scan once" Command="{Binding Test.ScanCommand}" InputGestureText="F9" />
+        <Separator />
         <MenuItem Header="Draw rungs as l_adder" IsCheckable="True" IsChecked="{Binding ShowLadder, Mode=TwoWay}" InputGestureText="Ctrl+L"
                   ToolTip="Off shows the neutral text Studio 5000 stores" />
         <Separator />
@@ -1131,6 +1136,9 @@
                 <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="Edit all in Develop" Margin="6,0,0,0"
                         Command="{Binding EditRoutineCommand}" VerticalAlignment="Center"
                         ToolTip="Open every rung of this routine in the Develop tab. To change one rung, double-click it here, or right-click it for more." />
+                <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="Test" Margin="6,0,0,0"
+                        Command="{Binding Test.ToggleCommand}" VerticalAlignment="Center"
+                        ToolTip="Run this logic on your PC, with your edits in it, and try it: no controller, no I/O (Ctrl+T). Again to stop." />
                 <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="Callers" Margin="10,0,0,0"
                         Command="{Binding ShowCallersCommand}" VerticalAlignment="Center"
                         ToolTip="List what calls this routine, or every rung that uses this Add-On" />
@@ -1161,6 +1169,104 @@
               <!-- Why a jump went nowhere, or what an edit just did. -->
               <TextBlock DockPanel.Dock="Top" Style="{StaticResource Muted}" Text="{Binding LogicMessage}" TextWrapping="Wrap" Margin="8,0,6,8"
                          Visibility="{Binding HasLogicMessage, Converter={StaticResource BoolToVisible}}" />
+
+              <TextBlock DockPanel.Dock="Top" Style="{StaticResource Muted}" Text="Reading the export's values for the test..." Margin="8,0,6,8"
+                         Visibility="{Binding Test.IsStarting, Converter={StaticResource BoolToVisible}}" />
+
+              <!-- Test mode: says all the time that this is not the machine, and holds its controls. -->
+              <Border DockPanel.Dock="Top" Margin="6,0,6,8" Padding="10,6" CornerRadius="{DynamicResource corner-sm}"
+                      Background="{DynamicResource row-good}" BorderBrush="{DynamicResource good}" BorderThickness="1"
+                      DataContext="{Binding Test}" Visibility="{Binding IsOn, Converter={StaticResource BoolToVisible}}">
+                <StackPanel>
+                  <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource txt-0}">
+                    <Run Text="SIMULATED" FontWeight="Bold" /><Run Text=" - running on this PC, not in a controller, with no I/O. Click a contact or coil to turn its bit over, a number to type a value; right-click to force." />
+                  </TextBlock>
+                  <WrapPanel Margin="0,6,0,0">
+                    <Button Style="{StaticResource SmallButton}" Content="{Binding RunText}" MinWidth="60" Command="{Binding RunCommand}" ToolTip="Run or pause (F8)" />
+                    <Button Style="{StaticResource SmallButton}" Content="Scan once" Margin="6,0,0,0" Command="{Binding ScanCommand}" ToolTip="One scan, then stop (F9)" />
+                    <Button Style="{StaticResource SmallButton}" Content="Restart" Margin="6,0,0,0" Command="{Binding RestartCommand}"
+                            ToolTip="Back to the export's values and the first scan, with no forces" />
+                    <ComboBox Margin="12,0,0,0" MinWidth="150" ItemsSource="{Binding ScopeChoices}" SelectedIndex="{Binding Scope, Mode=TwoWay}" VerticalAlignment="Center"
+                              ToolTip="What is scanned. The narrower ones run the routine on screen now, even when nothing calls it. Changing it restarts the test." />
+                    <TextBlock Style="{StaticResource Muted}" Text="Scan time, ms" Margin="12,0,6,0" VerticalAlignment="Center" />
+                    <ComboBox MinWidth="70" ItemsSource="{Binding ScanChoices}" SelectedItem="{Binding ScanMs, Mode=TwoWay}" VerticalAlignment="Center"
+                              ToolTip="How much time passes for timers with every scan" />
+                    <StackPanel Orientation="Horizontal" Margin="12,0,0,0" Visibility="{Binding HasInstances, Converter={StaticResource BoolToVisible}}">
+                      <TextBlock Style="{StaticResource Muted}" Text="Showing" Margin="0,0,6,0" VerticalAlignment="Center" />
+                      <ComboBox MinWidth="160" ItemsSource="{Binding Instances}" SelectedItem="{Binding Instance, Mode=TwoWay}" VerticalAlignment="Center"
+                                ToolTip="Which call of this Add-On the values are from" />
+                    </StackPanel>
+                    <Button Style="{StaticResource SmallButton}" Content="{Binding ForceText}" Margin="12,0,0,0" Command="{Binding ReleaseForcesCommand}"
+                            Visibility="{Binding HasForces, Converter={StaticResource BoolToVisible}}" />
+                    <TextBlock Style="{StaticResource Muted}" Text="{Binding Status}" Margin="12,0,0,0" VerticalAlignment="Center" />
+                  </WrapPanel>
+                  <TextBlock Style="{StaticResource MutedFault}" Text="{Binding Fault}" TextWrapping="Wrap" Margin="0,6,0,0"
+                             Visibility="{Binding HasFault, Converter={StaticResource BoolToVisible}}" />
+                  <TextBlock Style="{StaticResource MutedWarning}" Text="{Binding NotScanned}" TextWrapping="Wrap" Margin="0,6,0,0"
+                             Visibility="{Binding IsNotScanned, Converter={StaticResource BoolToVisible}}" />
+                  <TextBlock Style="{StaticResource Muted}" Text="{Binding Message}" TextWrapping="Wrap" Margin="0,6,0,0"
+                             Visibility="{Binding HasMessage, Converter={StaticResource BoolToVisible}}" />
+                </StackPanel>
+              </Border>
+
+              <!-- The watch list, and what the test had to leave out. -->
+              <Border DockPanel.Dock="Right" Width="330" Margin="6,0,0,0" Padding="10,0,6,0" BorderBrush="{DynamicResource line}" BorderThickness="1,0,0,0"
+                      DataContext="{Binding Test}" Visibility="{Binding IsOn, Converter={StaticResource BoolToVisible}}">
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Top" Style="{StaticResource PanelTitle}" Text="Watch" Margin="0,0,0,6" />
+                  <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="Add" Margin="6,0,0,0" Command="{Binding AddWatchCommand}" />
+                    <TextBox Text="{Binding NewWatch, UpdateSourceTrigger=PropertyChanged}" ToolTip="A tag, member, element or bit, as this routine would name it">
+                      <TextBox.InputBindings>
+                        <KeyBinding Key="Enter" Command="{Binding AddWatchCommand}" />
+                      </TextBox.InputBindings>
+                    </TextBox>
+                  </DockPanel>
+                  <DockPanel DockPanel.Dock="Bottom" MaxHeight="220" Margin="0,8,0,0" Visibility="{Binding HasIssues, Converter={StaticResource BoolToVisible}}">
+                    <TextBlock DockPanel.Dock="Top" Style="{StaticResource MutedWarning}" Text="{Binding IssuesText}" Margin="0,0,0,4"
+                               ToolTip="These instructions did nothing in the test, and what depends on them is drawn dashed. Click one to go to it." />
+                    <ListBox Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource PlainListItem}" ItemsSource="{Binding Issues}"
+                             PreviewMouseLeftButtonUp="OnIssueClick">
+                      <ListBox.ItemTemplate>
+                        <DataTemplate>
+                          <TextBlock TextWrapping="Wrap" Cursor="Hand">
+                            <Run Text="{Binding Routine, Mode=OneWay}" FontWeight="SemiBold" /><Run Text=" " /><Run
+                                 Text="{Binding Rung, Mode=OneWay}" FontWeight="SemiBold" /><Run Text=": " /><Run Text="{Binding Text, Mode=OneWay}" />
+                          </TextBlock>
+                        </DataTemplate>
+                      </ListBox.ItemTemplate>
+                    </ListBox>
+                  </DockPanel>
+                  <ListBox x:Name="WatchList" Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource PlainListItem}" ItemsSource="{Binding Watched}"
+                           SelectedItem="{Binding SelectedWatch, Mode=TwoWay}">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate DataType="{x:Type vm:WatchRowViewModel}">
+                        <DockPanel>
+                          <Button DockPanel.Dock="Right" Style="{StaticResource ToolButton}" Padding="6,0" Margin="4,0,0,0" VerticalAlignment="Center" ToolTip="Take it off the list"
+                                  Command="{Binding DataContext.RemoveWatchCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}">
+                            <TextBlock Style="{StaticResource Glyph}" FontSize="10" Text="&#xE711;" />
+                          </Button>
+                          <CheckBox DockPanel.Dock="Right" Content="Force" IsChecked="{Binding IsForced, Mode=TwoWay}" Margin="8,0,0,0" VerticalAlignment="Center"
+                                    ToolTip="Hold it at this value whatever the logic writes" />
+                          <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="Toggle" Margin="6,0,0,0" Command="{Binding ToggleCommand}" VerticalAlignment="Center"
+                                  Visibility="{Binding IsBool, Converter={StaticResource BoolToVisible}}" />
+                          <StackPanel>
+                            <TextBlock Style="{StaticResource MonoText}" Text="{Binding Operand}" TextTrimming="CharacterEllipsis">
+                              <TextBlock.ToolTip>
+                                <TextBlock><Run Text="{Binding Operand, Mode=OneWay}" /><Run Text=" in " /><Run Text="{Binding Where, Mode=OneWay}" /></TextBlock>
+                              </TextBlock.ToolTip>
+                            </TextBlock>
+                            <!-- Written on Enter only: a half-typed number must not reach the logic. -->
+                            <TextBox Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=Explicit}" FontFamily="{DynamicResource mono}" Margin="0,2,0,4"
+                                     GotKeyboardFocus="OnWatchFocus" LostKeyboardFocus="OnWatchLeft" PreviewKeyDown="OnWatchKey"
+                                     ToolTip="Type a value and press Enter. Esc puts it back." />
+                          </StackPanel>
+                        </DockPanel>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                </DockPanel>
+              </Border>
 
               <Grid x:Name="LogicArea">
                 <Grid.RowDefinitions>
@@ -1212,6 +1318,9 @@
                             <ScrollViewer Style="{StaticResource SideScroll}" Margin="0,0,8,0">
                               <views:LadderRungView Style="{StaticResource LadderRung}"
                                                     Text="{Binding RungText}"
+                                                    Line="{Binding}"
+                                                    Live="{Binding DataContext.Test.Live, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                    Tick="{Binding DataContext.Test.Tick, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                     Shapes="{Binding DataContext.Routine.Shapes, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                     Describe="{Binding DataContext.DescribeOperand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                     MarkedOperand="{Binding DataContext.References.Operand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"

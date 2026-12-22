@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using LogicControl.App.ViewModels;
 using LogicControl.Core.Logic;
+using LogicControl.Core.Simulation;
 
 namespace LogicControl.App.Views;
 
@@ -57,6 +58,19 @@ public sealed class LadderRungView : FrameworkElement
 
     public static readonly DependencyProperty ProblemBrushProperty = Register(nameof(ProblemBrush), typeof(Brush), Brushes.Red);
 
+    /// <summary>Where a test's state comes from, asked again at each <see cref="Tick"/>; null draws the rung plain.</summary>
+    public static readonly DependencyProperty LiveProperty = Register(nameof(Live), typeof(LiveLogic), null, measure: true);
+
+    public static readonly DependencyProperty LineProperty = Register(nameof(Line), typeof(LogicLineViewModel), null);
+
+    public static readonly DependencyProperty TickProperty = Register(nameof(Tick), typeof(int), 0);
+
+    public static readonly DependencyProperty OnBrushProperty = Register(nameof(OnBrush), typeof(Brush), Brushes.Green);
+
+    public static readonly DependencyProperty OnFillProperty = Register(nameof(OnFill), typeof(Brush), Brushes.Transparent);
+
+    public static readonly DependencyProperty WarnBrushProperty = Register(nameof(WarnBrush), typeof(Brush), Brushes.Orange);
+
     public static readonly DependencyProperty FontFamilyProperty = Register(nameof(FontFamily), typeof(FontFamily), new FontFamily("Consolas"), measure: true);
 
     public static readonly DependencyProperty FontSizeProperty = Register(nameof(FontSize), typeof(double), 12.0, measure: true);
@@ -72,6 +86,9 @@ public sealed class LadderRungView : FrameworkElement
         // Hit testing needs a background; a transparent fill in OnRender gives one.
         Focusable = false;
         ToolTipService.SetInitialShowDelay(this, 400);
+
+        // In a test the values in it change while the pointer rests.
+        ToolTipOpening += (_, _) => ToolTip = _hover is null ? null : TipOf(_hover, TargetOf(_hover, _hoverRow), _hoverRow);
     }
 
     /// <summary>The rung's neutral text, e.g. XIC(Start)OTE(Motor);</summary>
@@ -115,6 +132,21 @@ public sealed class LadderRungView : FrameworkElement
         get => (string?)GetValue(MarkedOperandProperty);
         set => SetValue(MarkedOperandProperty, value);
     }
+
+    public LiveLogic? Live { get => (LiveLogic?)GetValue(LiveProperty); set => SetValue(LiveProperty, value); }
+
+    /// <summary>The line this rung is, for <see cref="Live"/>.</summary>
+    public LogicLineViewModel? Line { get => (LogicLineViewModel?)GetValue(LineProperty); set => SetValue(LineProperty, value); }
+
+    public int Tick { get => (int)GetValue(TickProperty); set => SetValue(TickProperty, value); }
+
+    /// <summary>Power, and bits that are on.</summary>
+    public Brush OnBrush { get => (Brush)GetValue(OnBrushProperty); set => SetValue(OnBrushProperty, value); }
+
+    public Brush OnFill { get => (Brush)GetValue(OnFillProperty); set => SetValue(OnFillProperty, value); }
+
+    /// <summary>Forces, and what a test cannot run.</summary>
+    public Brush WarnBrush { get => (Brush)GetValue(WarnBrushProperty); set => SetValue(WarnBrushProperty, value); }
 
     public Brush MarkFill { get => (Brush)GetValue(MarkFillProperty); set => SetValue(MarkFillProperty, value); }
 
@@ -167,12 +199,15 @@ public sealed class LadderRungView : FrameworkElement
 
         if (_diagram is null || Math.Abs(_laidOutWidth - width) > 0.5)
         {
-            _diagram = LadderLayout.Arrange(_rung, MeasureText, Shapes, minWidth: Math.Max(0, width - 1));
+            _diagram = LadderLayout.Arrange(_rung, MeasureText, Shapes, minWidth: Math.Max(0, width - 1), valueWidth: ValueWidth());
             _laidOutWidth = width;
         }
 
         return _diagram;
     }
+
+    /// <summary>The room a test's values get in a box: a fixed one, so nothing moves as they change.</summary>
+    private double ValueWidth() => Live is null ? 0 : MeasureText("-0000000.00");
 
     private double ProblemHeight() => _rung is { IsValid: false } rung ? rung.Problems.Count * (FontSize + 6) + 4 : 0;
 
@@ -190,6 +225,15 @@ public sealed class LadderRungView : FrameworkElement
         var wire = new Pen(WireBrush, 1.4);
         var ink = new Pen(InkBrush, 1.8);
         var accent = new Pen(AccentBrush, 1.2);
+        var on = new Pen(OnBrush, 2.6);
+        var unknown = new Pen(WarnBrush, 1.8) { DashStyle = DashStyles.Dash };
+        var warn = new Pen(WarnBrush, 1.4);
+        SimRungState? state = Live?.StateOf(Line);
+        Pen WireOf(int net) => state?.At(net) switch { Power.On => on, Power.Unknown => unknown, _ => wire };
+
+        on.Freeze();
+        unknown.Freeze();
+        warn.Freeze();
         rail.Freeze();
         wire.Freeze();
         ink.Freeze();
@@ -201,7 +245,7 @@ public sealed class LadderRungView : FrameworkElement
 
         foreach (LadderWire w in d.Wires)
         {
-            dc.DrawLine(wire, new Point(w.X1, w.Y1), new Point(Math.Min(w.X2, right), w.Y2));
+            dc.DrawLine(WireOf(w.Net), new Point(w.X1, w.Y1), new Point(Math.Min(w.X2, right), w.Y2));
         }
 
         foreach (LadderElement e in d.Elements)
@@ -217,22 +261,35 @@ public sealed class LadderRungView : FrameworkElement
             }
 
             // Lead wires either side of the symbol.
-            dc.DrawLine(wire, new Point(e.Bounds.X, e.WireY), new Point(e.Symbol.X, e.WireY));
-            dc.DrawLine(wire, new Point(e.Symbol.Right, e.WireY), new Point(e.Bounds.Right, e.WireY));
+            Pen before = WireOf(e.NetIn);
+            Pen after = WireOf(e.NetOut);
+            dc.DrawLine(before, new Point(e.Bounds.X, e.WireY), new Point(e.Symbol.X, e.WireY));
+            dc.DrawLine(after, new Point(e.Symbol.Right, e.WireY), new Point(e.Bounds.Right, e.WireY));
 
             switch (e.Shape.Symbol)
             {
                 case LadderSymbol.Contact:
-                    DrawContact(dc, e, ink, wire, dpi);
+                    DrawContact(dc, e, state?.IsOn(e.Instruction) == true ? on : ink, before, after, dpi);
                     break;
 
                 case LadderSymbol.Coil:
-                    DrawCoil(dc, e, ink, dpi);
+                    DrawCoil(dc, e, state?.IsOn(e.Instruction) == true ? on : ink, dpi);
                     break;
 
                 default:
-                    DrawBox(dc, e, accent, dpi);
+                    DrawBox(dc, e, accent, state, warn, dpi);
                     break;
+            }
+
+            if (state is not null && (state.ProblemOf(e.Instruction) ?? state.Problem) is not null)
+            {
+                dc.DrawRoundedRectangle(null, unknown, Outline(e), 4, 4);
+            }
+            else if (!e.IsBox && state?.IsForced(e.Instruction, 0) == true)
+            {
+                Rect around = Outline(e);
+                dc.DrawRoundedRectangle(null, warn, around, 4, 4);
+                DrawCentred(dc, "F", WarnBrush, around.Right - 5, around.Y, dpi, small: true);
             }
         }
 
@@ -248,13 +305,25 @@ public sealed class LadderRungView : FrameworkElement
         }
     }
 
-    private void DrawContact(DrawingContext dc, LadderElement e, Pen ink, Pen wire, double dpi)
+    private static Rect Outline(LadderElement e)
+    {
+        Rect r = Rect(e.IsBox ? e.Symbol : e.Bounds);
+        r.Inflate(e.IsBox ? 2 : -2, e.IsBox ? 2 : 0);
+        return r;
+    }
+
+    private void DrawContact(DrawingContext dc, LadderElement e, Pen ink, Pen before, Pen after, double dpi)
     {
         LadderRect s = e.Symbol;
         const double inset = 9;
 
-        dc.DrawLine(wire, new Point(s.X, e.WireY), new Point(s.X + inset, e.WireY));
-        dc.DrawLine(wire, new Point(s.Right - inset, e.WireY), new Point(s.Right, e.WireY));
+        if (ReferenceEquals(ink.Brush, OnBrush))
+        {
+            dc.DrawRectangle(OnFill, null, new Rect(s.X + inset, s.Y, Math.Max(0, s.Width - inset * 2), s.Height));
+        }
+
+        dc.DrawLine(before, new Point(s.X, e.WireY), new Point(s.X + inset, e.WireY));
+        dc.DrawLine(after, new Point(s.Right - inset, e.WireY), new Point(s.Right, e.WireY));
         dc.DrawLine(ink, new Point(s.X + inset, s.Y), new Point(s.X + inset, s.Bottom));
         dc.DrawLine(ink, new Point(s.Right - inset, s.Y), new Point(s.Right - inset, s.Bottom));
 
@@ -287,6 +356,11 @@ public sealed class LadderRungView : FrameworkElement
         }
 
         geometry.Freeze();
+        if (ReferenceEquals(ink.Brush, OnBrush))
+        {
+            dc.DrawEllipse(OnFill, null, new Point(cx, e.WireY), r * 0.8, r - 1);
+        }
+
         dc.DrawGeometry(null, ink, geometry);
 
         if (e.Glyph is { Length: 1 } glyph)
@@ -308,12 +382,13 @@ public sealed class LadderRungView : FrameworkElement
         DrawCentred(dc, e.Label, brush, cx, e.Symbol.Y - FontSize - 5, dpi, small: false);
     }
 
-    private void DrawBox(DrawingContext dc, LadderElement e, Pen accent, double dpi)
+    private void DrawBox(DrawingContext dc, LadderElement e, Pen accent, SimRungState? state, Pen warn, double dpi)
     {
         var box = Rect(e.Symbol);
         dc.DrawRoundedRectangle(BoxFill, accent, box, 3, 3);
 
         LadderMetrics m = LadderMetrics.Default;
+        double values = ValueWidth();
         FormattedText title = Format(e.Label, AccentBrush, dpi);
         title.SetFontWeight(FontWeights.SemiBold);
         dc.DrawText(title, new Point(box.X + m.BoxPad, box.Y + (m.BoxTitleHeight - title.Height) / 2));
@@ -335,7 +410,22 @@ public sealed class LadderRungView : FrameworkElement
             }
 
             dc.DrawText(name, new Point(box.X + m.BoxPad, y));
-            dc.DrawText(value, new Point(box.Right - m.BoxPad - value.WidthIncludingTrailingWhitespace, y));
+            dc.DrawText(value, new Point(box.Right - m.BoxPad - values - value.WidthIncludingTrailingWhitespace, y));
+
+            if (state?.ValueOf(e.Instruction, row.Index) is { } now)
+            {
+                bool forced = state.IsForced(e.Instruction, row.Index);
+                FormattedText live = Format(now, forced ? WarnBrush : OnBrush, dpi);
+                live.MaxTextWidth = Math.Max(1, values - 6);
+                live.MaxLineCount = 1;
+                live.Trimming = TextTrimming.CharacterEllipsis;
+                double x = box.Right - m.BoxPad - live.WidthIncludingTrailingWhitespace;
+                dc.DrawText(live, new Point(x, y));
+                if (forced)
+                {
+                    dc.DrawRectangle(null, warn, new Rect(x - 3, y, live.WidthIncludingTrailingWhitespace + 6, m.BoxRowHeight - 1));
+                }
+            }
         }
     }
 
@@ -379,7 +469,7 @@ public sealed class LadderRungView : FrameworkElement
             _hoverRow = row;
             LadderTarget? target = TargetOf(hit, row);
             Cursor = target is not null && FollowCommand is not null && (target.Operand is not null || CanOpen(target)) ? Cursors.Hand : null;
-            ToolTip = hit is null ? null : TipOf(hit, target);
+            ToolTip = hit is null ? null : TipOf(hit, target, row);
             InvalidateVisual();
         }
     }
@@ -420,9 +510,23 @@ public sealed class LadderRungView : FrameworkElement
     private static bool CanOpen(LadderTarget target) =>
         target.Instruction is { } i && (i.Mnemonic.Equals("JSR", StringComparison.OrdinalIgnoreCase) || InstructionSignatures.Find(i.Mnemonic) is null);
 
-    private string TipOf(LadderElement element, LadderTarget? target)
+    private string TipOf(LadderElement element, LadderTarget? target, LadderBoxRow? row)
     {
         string about = $"{element.Shape.Mnemonic} - {element.Shape.Summary}";
+        if (Live?.StateOf(Line) is { } state)
+        {
+            int index = element.IsBox ? row?.Index ?? -1 : 0;
+            if (state.ValueOf(element.Instruction, index) is { } now)
+            {
+                about = $"In the test: {now}{(state.IsForced(element.Instruction, index) ? ", forced" : string.Empty)}\n\n{about}";
+            }
+
+            if ((state.ProblemOf(element.Instruction) ?? state.Problem) is { } problem)
+            {
+                about = $"Not simulated: {problem}\n\n{about}";
+            }
+        }
+
         string? operand = target?.Operand is { } o ? Describe?.Invoke(o) : null;
         return operand is null ? about : $"{operand}\n\n{about}";
     }
@@ -434,8 +538,17 @@ public sealed class LadderRungView : FrameworkElement
         return index >= 0 && index < box.Rows.Count ? box.Rows[index] : null;
     }
 
-    private static LadderTarget? TargetOf(LadderElement? element, LadderBoxRow? row) =>
-        element is null ? null : new LadderTarget(element.Instruction, OperandOf(element, row));
+    private LadderTarget? TargetOf(LadderElement? element, LadderBoxRow? row)
+    {
+        if (element is null)
+        {
+            return null;
+        }
+
+        // In a test a timer's '?' is its preset and accumulator, which can be typed over.
+        string? shown = Live is not null && element.IsBox && row is { Value: "?" } ? SimRungState.OperandAt(element.Instruction, row.Index) : null;
+        return new LadderTarget(element.Instruction, shown is null or "?" ? OperandOf(element, row) : shown);
+    }
 
     /// <summary>The operand a click means: the contact's or coil's tag, or the box row under the pointer.</summary>
     private static string? OperandOf(LadderElement? element, LadderBoxRow? row)
@@ -473,7 +586,7 @@ public sealed class LadderRungView : FrameworkElement
             }
         }
 
-        if (e.Property == TextProperty || e.Property == ShapesProperty || e.Property == FontFamilyProperty
+        if (e.Property == TextProperty || e.Property == ShapesProperty || e.Property == LiveProperty || e.Property == FontFamilyProperty
             || e.Property == FontSizeProperty)
         {
             view._diagram = null;

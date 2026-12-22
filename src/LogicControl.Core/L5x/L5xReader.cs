@@ -224,6 +224,8 @@ public static class L5xReader
             Revision = Str(e, "Revision"),
             Vendor = Str(e, "Vendor"),
             Description = Description(e),
+            ExecutePrescan = Bool(e, "ExecutePrescan"),
+            ExecuteEnableInFalse = Bool(e, "ExecuteEnableInFalse"),
             Parameters = parameters,
             LocalTags = Children(e, "LocalTags", "LocalTag").Select(t => ReadTag(t, scope: name)).ToList(),
             Routines = ReadRoutines(e, name, ownerIsAoi: true),

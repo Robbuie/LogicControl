@@ -526,6 +526,8 @@ public partial class MainWindow : Window
             vm.PropertyChanged += OnMainChanged;
             vm.LineFocusRequested += OnLineFocusRequested;
             vm.References.PropertyChanged += OnReferencesChanged;
+            vm.Test.PropertyChanged += OnTestChanged;
+            vm.Test.ValueWanted += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Input, FocusWatchedValue);
             SizeNavigator(vm.ShowNavigator);
             SizeAssistant(vm.Assistant.IsOpen);
             ApplyMaximized(vm.MaximizedPane);
@@ -1441,6 +1443,8 @@ public partial class MainWindow : Window
             + "  Ctrl+G\tGo to a rung, routine, Add-On or tag\n"
             + "  Alt+Left, Alt+Right\tBack, forward (or the mouse's side buttons)\n"
             + "  Double-click, F2\tEdit the rung in place\n"
+            + "  Ctrl+T\tTest the logic offline, on or off\n"
+            + "  F8, F9\tIn a test: run or pause, scan once\n"
             + "  Ctrl+Enter, Esc\tKeep the rung you are editing, or leave it as it was\n"
             + "  Right-click\tInsert, delete, XIC/XIO, hold false, copy and the rest\n\n"
             + "Layout\n"

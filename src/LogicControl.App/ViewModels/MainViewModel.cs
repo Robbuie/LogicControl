@@ -149,8 +149,9 @@ public sealed partial class MainViewModel : ObservableObject
         };
 
         // The Logic tab shows an edited routine as the draft has it, so it follows every change.
-        Develop.Edited += (_, _) => RefreshRoutine();
-        Develop.Revised += (_, _) => RefreshRoutine();
+        // A test runs the drafts, so it takes them on first and the routine is drawn with its state.
+        Develop.Edited += (_, _) => ShowEdits();
+        Develop.Revised += (_, _) => ShowEdits();
     }
 
     // ------------------------------------------------------------------ state
@@ -244,6 +245,12 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>The routine as the Logic tab should draw it: the project's, or the draft that edits it.</summary>
     private RoutineViewModel ViewOf(RoutineInfo routine) =>
         new(routine, _analysis?.Project.AddOnInstructions, _showOriginal ? null : Develop.EditOf(routine));
+
+    private void ShowEdits()
+    {
+        Test.DraftsChanged();
+        RefreshRoutine();
+    }
 
     private void RefreshRoutine(bool force = false)
     {

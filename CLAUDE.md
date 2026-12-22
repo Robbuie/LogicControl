@@ -40,6 +40,9 @@ src/LogicControl.Core/        engine - MUST NOT reference any UI assembly
     L5x/L5xReader.cs          L5X -> PlcProject. Tolerant: every attribute optional
     Logic/                    rung parsing, operand -> tag names, instruction tables, rung colouring,
                               LadderParser (branch tree) and LadderLayout (geometry for the view)
+    Simulation/               the Logic tab's test mode: Simulator (scans, calls, scope), SimInstructions
+                              (what each instruction does), SimMemory + ExportValues (tags and their
+                              values from the export), SimRungState + SimPoint (what a view asks)
     Authoring/                drafts, DraftChecker, L5xWriter (import files), ProjectMerger
                               (write into a whole-project copy), LogicTemplates, DeclarationText,
                               DraftsFromProject (project -> drafts, the "before" of a comparison)
@@ -65,7 +68,7 @@ src/LogicControl.App/         WPF shell
     Diagnostics/              build info, settings.json, update check/download/apply (from NetControl)
     ViewModels/               WPF-free; everything the window shows. Develop/ is the Develop tab,
                               Assistant/ the Claude panel, Logic/ the Logic tab's cross-reference,
-                              Go to box and rung editor (MainViewModel.Navigation.cs, .RungEdits.cs)
+                              Go to box, rung editor and test mode (MainViewModel.Navigation.cs, .RungEdits.cs)
     Views/                    MainWindow, AppearanceWindow, UpdateWindow, LadderRungView, TopologyView
 tests/LogicControl.Tests/     xUnit, net10.0-windows (references the App); Fixtures/Line3.L5X and
                               RobotCell.L5X (the controller Line3 talks to - the plant tests), AlarmCell.L5X (both alarm
@@ -117,6 +120,11 @@ installer/                    Inno Setup script; tools/publish.ps1 builds exe + 
   call target - is answered by `LogicReferences` (engine), never worked out in a view.
 - **The Logic tab edits the same draft as Develop**, through `DevelopViewModel.EditRungs` (one
   revision a change). A half-typed rung is kept as a draft when the person goes elsewhere.
+- **A test never guesses and never writes.** An instruction the simulator does not do gets a
+  `Problem` and its power out is `Unknown`, which runs nothing downstream; do not approximate one.
+  It works on its own copy of the tags: no path from `Simulation/` to the export, the drafts or a
+  controller. Behaviour follows Rockwell's instruction manual, with a case in SimulatorTests.
+  It runs on the UI thread in slices (`TestViewModel.Advance`), so nothing in it needs a lock.
 - **Every change to the drafts is a revision.** A structural action (new, delete, template,
   revert, Claude's tools) calls `CommitPending()` *before* it changes the set and `Commit(label)`
   after; typing calls `Changed()`, which batches per draft and per minute. Get the order wrong and

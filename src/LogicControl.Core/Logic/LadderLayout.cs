@@ -17,17 +17,19 @@ namespace LogicControl.Core.Logic;
 /// </summary>
 public static class LadderLayout
 {
+    /// <param name="valueWidth">Room kept in every box row for the operand's value, when a test shows them. Fixed, so a rung does not move as values change.</param>
     public static LadderDiagram Arrange(
         LadderRung rung,
         Func<string, double> measure,
         Func<string, InstructionShape?>? shapes = null,
         LadderMetrics? metrics = null,
-        double minWidth = 0)
+        double minWidth = 0,
+        double valueWidth = 0)
     {
         ArgumentNullException.ThrowIfNull(rung);
         ArgumentNullException.ThrowIfNull(measure);
 
-        var context = new Context(measure, shapes ?? InstructionSignatures.Find, metrics ?? LadderMetrics.Default);
+        var context = new Context(measure, shapes ?? InstructionSignatures.Find, metrics ?? LadderMetrics.Default, valueWidth);
         LadderMetrics m = context.Metrics;
 
         Size root = context.Measure(rung.Root);
@@ -45,6 +47,8 @@ public static class LadderLayout
         // run of actions, so outputs sit against the right rail and conditions against the left.
         int split = context.FirstTrailingAction(rung.Root);
 
+        // The net the pen is on - see LadderNets - so a wire knows whose power it carries.
+        int net = 0;
         double x = m.RailInset;
         wires.Add(new LadderWire(0, wireY, x, wireY));
 
@@ -53,11 +57,11 @@ public static class LadderLayout
         {
             if (i == split && extra > 0)
             {
-                wires.Add(new LadderWire(x, wireY, x + extra, wireY));
+                wires.Add(new LadderWire(x, wireY, x + extra, wireY, net));
                 x += extra;
             }
 
-            x = context.Arrange(items[i], x, wireY, wires, elements);
+            x = context.Arrange(items[i], x, wireY, wires, elements, ref net);
         }
 
         if (items.Count == 0)
@@ -69,11 +73,11 @@ public static class LadderLayout
 
         if (split >= items.Count && extra > 0)
         {
-            wires.Add(new LadderWire(x, wireY, x + extra, wireY));
+            wires.Add(new LadderWire(x, wireY, x + extra, wireY, net));
             x += extra;
         }
 
-        wires.Add(new LadderWire(x, wireY, x + m.RailInset, wireY));
+        wires.Add(new LadderWire(x, wireY, x + m.RailInset, wireY, net));
         double right = x + m.RailInset;
 
         return new LadderDiagram(right, height, wireY, wires, elements);
@@ -84,9 +88,11 @@ public static class LadderLayout
         public double Height => Above + Below;
     }
 
-    private sealed class Context(Func<string, double> measure, Func<string, InstructionShape?> shapes, LadderMetrics metrics)
+    private sealed class Context(Func<string, double> measure, Func<string, InstructionShape?> shapes, LadderMetrics metrics, double valueWidth)
     {
         private readonly Dictionary<object, Size> _sizes = new(ReferenceEqualityComparer.Instance);
+
+        private int _nets;
 
         public LadderMetrics Metrics { get; } = metrics;
 
@@ -168,7 +174,7 @@ public static class LadderLayout
             double rowsWidth = measure(instruction.Mnemonic) + m.BoxPad * 2;
             for (int i = 0; i < instruction.Operands.Count; i++)
             {
-                double row = measure(shape.NameOf(i)) + m.BoxColumnGap + measure(instruction.Operands[i]) + m.BoxPad * 2;
+                double row = measure(shape.NameOf(i)) + m.BoxColumnGap + measure(instruction.Operands[i]) + valueWidth + m.BoxPad * 2;
                 rowsWidth = Math.Max(rowsWidth, row);
             }
 
@@ -178,13 +184,15 @@ public static class LadderLayout
             return new Size(boxWidth + m.ElementPad * 2, anchor, m.BoxTopGap + boxHeight - anchor + m.BoxBottomGap);
         }
 
-        public double Arrange(LadderNode node, double x, double wireY, List<LadderWire> wires, List<LadderElement> elements)
+        public double Arrange(LadderNode node, double x, double wireY, List<LadderWire> wires, List<LadderElement> elements, ref int net)
         {
             Size size = Measure(node);
+            int before = net;
 
             if (node is LadderInstruction li)
             {
-                elements.Add(Element(li.Instruction, x, wireY, size));
+                net = ++_nets;
+                elements.Add(Element(li.Instruction, x, wireY, size) with { NetIn = before, NetOut = net });
                 return x + size.Width;
             }
 
@@ -192,8 +200,7 @@ public static class LadderLayout
             double left = x + Metrics.BranchLead;
             double right = x + size.Width - Metrics.BranchLead;
 
-            wires.Add(new LadderWire(x, wireY, left, wireY));
-            wires.Add(new LadderWire(right, wireY, x + size.Width, wireY));
+            wires.Add(new LadderWire(x, wireY, left, wireY, before));
 
             double legWire = wireY;
             double lastWire = wireY;
@@ -208,25 +215,28 @@ public static class LadderLayout
                     legWire += previous.Below + Metrics.LegGap + legSize.Above;
                 }
 
-                double end = ArrangeSeries(leg, left, legWire, wires, elements);
+                int legNet = before;
+                double end = ArrangeSeries(leg, left, legWire, wires, elements, ref legNet);
                 if (end < right)
                 {
-                    wires.Add(new LadderWire(end, legWire, right, legWire));
+                    wires.Add(new LadderWire(end, legWire, right, legWire, legNet));
                 }
 
                 lastWire = legWire;
             }
 
+            net = ++_nets;
+            wires.Add(new LadderWire(right, wireY, x + size.Width, wireY, net));
             if (lastWire > wireY)
             {
-                wires.Add(new LadderWire(left, wireY, left, lastWire));
-                wires.Add(new LadderWire(right, wireY, right, lastWire));
+                wires.Add(new LadderWire(left, wireY, left, lastWire, before));
+                wires.Add(new LadderWire(right, wireY, right, lastWire, net));
             }
 
             return x + size.Width;
         }
 
-        private double ArrangeSeries(LadderSeries series, double x, double wireY, List<LadderWire> wires, List<LadderElement> elements)
+        private double ArrangeSeries(LadderSeries series, double x, double wireY, List<LadderWire> wires, List<LadderElement> elements, ref int net)
         {
             if (series.Items.Count == 0)
             {
@@ -235,7 +245,7 @@ public static class LadderLayout
 
             foreach (LadderNode node in series.Items)
             {
-                x = Arrange(node, x, wireY, wires, elements);
+                x = Arrange(node, x, wireY, wires, elements, ref net);
             }
 
             return x;
@@ -391,8 +401,8 @@ public readonly record struct LadderRect(double X, double Y, double Width, doubl
     public bool Contains(double x, double y) => x >= X && x <= Right && y >= Y && y <= Bottom;
 }
 
-/// <summary>A straight wire, horizontal or vertical.</summary>
-public readonly record struct LadderWire(double X1, double Y1, double X2, double Y2);
+/// <summary>A straight wire, horizontal or vertical, and the net it is part of (<see cref="LadderNets"/>).</summary>
+public readonly record struct LadderWire(double X1, double Y1, double X2, double Y2, int Net = 0);
 
 /// <summary>
 /// One instruction placed on the diagram. <see cref="Bounds"/> is its whole slot including the
@@ -410,6 +420,11 @@ public sealed record LadderElement(
     string? Glyph,
     IReadOnlyList<LadderBoxRow> Rows)
 {
+    /// <summary>The nets either side of it (<see cref="LadderNets"/>).</summary>
+    public int NetIn { get; init; }
+
+    public int NetOut { get; init; }
+
     public bool IsBox => Shape.Symbol is LadderSymbol.InputBox or LadderSymbol.OutputBox;
 }
 

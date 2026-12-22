@@ -14,6 +14,12 @@ public sealed record AoiInfo
     /// <summary>Source-protected: only the name survives in the export.</summary>
     public bool IsProtected { get; init; }
 
+    /// <summary>It runs its Prescan routine when the controller prescans.</summary>
+    public bool ExecutePrescan { get; init; }
+
+    /// <summary>It runs its EnableInFalse routine when the rung in front of it is false.</summary>
+    public bool ExecuteEnableInFalse { get; init; }
+
     /// <summary>The parameters in order - the order an instruction call passes them in.</summary>
     public IReadOnlyList<TagInfo> Parameters { get; init; } = [];
 

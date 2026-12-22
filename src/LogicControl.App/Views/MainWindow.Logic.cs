@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using LogicControl.App.ViewModels;
 using LogicControl.Core.Logic;
@@ -44,6 +45,14 @@ public partial class MainWindow
                 vm.EditHereCommand.Execute(null);
             }
         });
+
+        Bind(Key.T, ModifierKeys.Control, vm =>
+        {
+            vm.SelectedTab = MainViewModel.LogicTab;
+            vm.Test.ToggleCommand.Execute(null);
+        });
+        Bind(Key.F8, ModifierKeys.None, vm => RunIfAble(vm.Test.RunCommand));
+        Bind(Key.F9, ModifierKeys.None, vm => RunIfAble(vm.Test.ScanCommand));
 
         PreviewMouseDown += (_, e) =>
         {
@@ -143,6 +152,154 @@ public partial class MainWindow
         }
     }
 
+    // ------------------------------------------------------------------ test mode
+
+    private DispatcherTimer? _testTimer;
+    private long _testAt;
+
+    private static void RunIfAble(ICommand command)
+    {
+        if (command.CanExecute(null))
+        {
+            command.Execute(null);
+        }
+    }
+
+    /// <summary>The test scans on this timer while it runs, below input so that the window never waits for it.</summary>
+    private void OnTestChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is not TestViewModel test)
+        {
+            return;
+        }
+
+        if (e.PropertyName == nameof(TestViewModel.IsRunning))
+        {
+            if (_testTimer is null)
+            {
+                _testTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(100) };
+                _testTimer.Tick += (_, _) =>
+                {
+                    long now = Environment.TickCount64;
+                    long passed = now - _testAt;
+                    _testAt = now;
+                    ViewModel?.Test.Advance(passed);
+                };
+            }
+
+            _testAt = Environment.TickCount64;
+            _testTimer.IsEnabled = test.IsRunning;
+        }
+        else if (e.PropertyName == nameof(TestViewModel.SelectedWatch) && test.SelectedWatch is { } row)
+        {
+            WatchList.ScrollIntoView(row);
+        }
+    }
+
+    private void FocusWatchedValue()
+    {
+        WatchList.UpdateLayout();
+        if (WatchList.SelectedItem is { } row && WatchList.ItemContainerGenerator.ContainerFromItem(row) is DependencyObject container)
+        {
+            FirstBox(container)?.Focus();
+        }
+    }
+
+    private static TextBox? FirstBox(DependencyObject under)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(under); i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(under, i);
+            if ((child as TextBox ?? FirstBox(child)) is { } box)
+            {
+                return box;
+            }
+        }
+
+        return null;
+    }
+
+    private void OnIssueClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is ListBox list && e.OriginalSource is DependencyObject at && ItemsControl.ContainerFromElement(list, at) is ListBoxItem { DataContext: { } issue })
+        {
+            ViewModel?.GoToIssueCommand.Execute(issue);
+        }
+    }
+
+    private void OnWatchFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is TextBox { DataContext: WatchRowViewModel row } box)
+        {
+            row.IsEditing = true;
+            box.SelectAll();
+        }
+    }
+
+    private void OnWatchLeft(object sender, KeyboardFocusChangedEventArgs e) => EndWatchEdit(sender as TextBox, keep: false);
+
+    private void OnWatchKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Enter or Key.Escape)
+        {
+            EndWatchEdit(sender as TextBox, keep: e.Key == Key.Enter);
+            e.Handled = true;
+        }
+        else if (sender is TextBox { DataContext: WatchRowViewModel row })
+        {
+            // After Enter the box shows the live value again, until something is typed.
+            row.IsEditing = true;
+        }
+    }
+
+    private static void EndWatchEdit(TextBox? box, bool keep)
+    {
+        if (box is not { DataContext: WatchRowViewModel row } || box.GetBindingExpression(TextBox.TextProperty) is not { } binding)
+        {
+            return;
+        }
+
+        row.IsEditing = false;
+        if (keep)
+        {
+            binding.UpdateSource();
+        }
+
+        binding.UpdateTarget();
+        if (keep)
+        {
+            box.SelectAll();
+        }
+    }
+
+    /// <summary>What a test adds to an operand's right-click menu.</summary>
+    private static void AddTestItems(ContextMenu menu, MainViewModel vm, string operand)
+    {
+        if (vm.Test.PointOf(operand) is not { IsValue: true } point)
+        {
+            return;
+        }
+
+        if (point.IsBool)
+        {
+            Add(menu, point.IsOn ? "Turn off" : "Turn on", () => vm.Test.Click(operand), "Click");
+            Add(menu, "Force on", () => vm.Test.Force(operand, "1"));
+            Add(menu, "Force off", () => vm.Test.Force(operand, "0"));
+        }
+        else
+        {
+            Add(menu, $"Force at {point.Text}", () => vm.Test.Force(operand, null));
+        }
+
+        if (point.IsForced)
+        {
+            Add(menu, "Release the force", () => vm.Test.Release(operand));
+        }
+
+        Add(menu, "Add to watch", () => vm.Test.Watch(operand));
+        menu.Items.Add(new Separator());
+    }
+
     // ------------------------------------------------------------------ rungs
 
     /// <summary>A click marks the rung; a double-click edits it in place.</summary>
@@ -150,6 +307,13 @@ public partial class MainWindow
     {
         if (sender is not FrameworkElement { DataContext: LogicLineViewModel line } || ViewModel is not { } vm)
         {
+            return;
+        }
+
+        // In a test, two quick clicks on an operand turn it over twice.
+        if (vm.Test.IsOn && (e.OriginalSource as LadderRungView)?.PointerTarget?.Operand is not null)
+        {
+            vm.SelectLine(line);
             return;
         }
 
@@ -249,6 +413,11 @@ public partial class MainWindow
             return;
         }
 
+        if (target.Operand is { } tested)
+        {
+            AddTestItems(menu, vm, tested);
+        }
+
         if (vm.CallTarget(target) is { } called)
         {
             Add(menu, $"Open {called.QualifiedName}", () => vm.Follow(target));
@@ -257,7 +426,7 @@ public partial class MainWindow
         if (target.Operand is { } operand && TagReference.BaseNames(operand).Count > 0)
         {
             Add(menu, $"Go to where {operand} is written", () => vm.GoToWriterCommand.Execute(operand), "Ctrl+click");
-            Add(menu, $"Cross-reference {operand}", () => vm.CrossReferenceCommand.Execute(operand), "Click");
+            Add(menu, $"Cross-reference {operand}", () => vm.CrossReferenceCommand.Execute(operand), vm.Test.IsOn ? null : "Click");
             Add(menu, "Show in Tags", () => vm.ShowOperandCommand.Execute(operand));
             Add(menu, "Search all logic for it", () =>
             {

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.11.0 - try logic offline
+
+- **Try logic offline.** Test on the Logic tab (Ctrl+T) runs the open project on this PC, with your
+  edits in it: no controller, no I/O, and nothing written to the export or the drafts. A banner says
+  so for as long as it is on.
+  - Starts from the export's tag values. Run or pause (F8), one scan at a time (F9), or Restart; the
+    scan time sets how fast timers go. Runs everything scheduled, one program, or one routine that
+    nothing calls yet.
+  - Power, closed contacts, coils that are on, and the values in boxes are drawn on the ladder.
+  - Click a contact or coil to turn its bit over, a number to type a value; right-click to force.
+    The watch list keeps tags in view from one routine to the next.
+  - Keep a rung edit and the test goes on with it, tags as they were, like an online edit.
+  - JSRs with parameters and Add-Ons run too; pick which call of an Add-On to look at.
+  - What it cannot run is marked on the rung and listed, never guessed: structured text, MSG,
+    GSV/SSV, PID, motion, sequencers, string instructions, protected Add-Ons.
+
 ## 0.10.0 - get around and edit on the Logic tab
 
 - **Cross-reference under the logic.** Click an operand and every use of it is listed below the

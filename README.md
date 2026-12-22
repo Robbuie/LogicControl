@@ -12,7 +12,10 @@ back as L5X for Studio 5000 to import.
 - **Logic** - ladder drawn with rails, contacts, coils, boxes and branches (or the neutral text,
   Ctrl+L). Click an operand to list every use of it under
   the ladder, Ctrl+click for the rung that writes it, a JSR or Add-On to step into it; Back,
-  Forward and Ctrl+G get around. Double-click a rung to edit it right there.
+  Forward and Ctrl+G get around. Double-click a rung to edit it right there. **Test** (Ctrl+T)
+  runs the logic on your PC with your edits in it: toggle bits, type values, force, watch, and see
+  power on the rungs. It is a simulation of ladder, not of a controller: no I/O, and what it cannot
+  run it marks.
 - **System** - the controller drawn as a system: bridges, devices and every link, coloured by kind.
   Add the other controllers' exports and they join into one plant, checked across controllers:
   consumed tags nobody produces, type and RPI mismatches, messages to tags that are not there, two
