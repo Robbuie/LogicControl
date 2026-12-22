@@ -1,0 +1,401 @@
+using LogicControl.App.Composition;
+using LogicControl.Core.Analysis;
+using LogicControl.Core.Logic;
+using LogicControl.Core.Model;
+
+namespace LogicControl.App.ViewModels;
+
+// Getting around the logic: following an operand, a call or a use, and back again. Every jump
+// goes through Visit, which is what makes Back work from anywhere.
+public sealed partial class MainViewModel
+{
+    private const int HistoryLimit = 200;
+
+    /// <summary>Somewhere a person was: a tab, and the routine and rung the Logic tab had.</summary>
+    private sealed record Place(int Tab, string? Routine, int? Location);
+
+    private readonly List<Place> _back = [];
+    private readonly List<Place> _forward = [];
+    private LogicReferences? _logic;
+    private string? _logicMessage;
+
+    /// <summary>The cross-reference docked under the logic.</summary>
+    public ReferencesViewModel References { get; private set; } = null!;
+
+    /// <summary>The Ctrl+G box.</summary>
+    public GoToViewModel GoTo { get; private set; } = null!;
+
+    public RelayCommand BackCommand { get; private set; } = null!;
+
+    public RelayCommand ForwardCommand { get; private set; } = null!;
+
+    /// <summary>What clicking a drawn rung does: a JSR or AOI opens what it calls, an operand is cross-referenced.</summary>
+    public RelayParameterCommand FollowCommand { get; private set; } = null!;
+
+    /// <summary>Goes to a rung that writes the operand, and to the next one when run again.</summary>
+    public RelayParameterCommand GoToWriterCommand { get; private set; } = null!;
+
+    public RelayParameterCommand CrossReferenceCommand { get; private set; } = null!;
+
+    public RelayCommand NextUseCommand { get; private set; } = null!;
+
+    public RelayCommand PreviousUseCommand { get; private set; } = null!;
+
+    /// <summary>Lists what calls the routine on screen.</summary>
+    public RelayCommand ShowCallersCommand { get; private set; } = null!;
+
+    /// <summary>What an operand is, for its tooltip.</summary>
+    public Func<string, string?> DescribeOperand => operand => _logic?.Describe(_routine?.Routine, operand);
+
+    /// <summary>One line on the Logic tab: why a jump went nowhere, or what an edit did.</summary>
+    public string? LogicMessage
+    {
+        get => _logicMessage;
+        private set
+        {
+            if (SetProperty(ref _logicMessage, value))
+            {
+                OnPropertyChanged(nameof(HasLogicMessage));
+            }
+        }
+    }
+
+    public bool HasLogicMessage => !string.IsNullOrEmpty(_logicMessage);
+
+    /// <summary>The rung or line last clicked or gone to.</summary>
+    public LogicLineViewModel? SelectedLine => _routine?.Lines.FirstOrDefault(l => l.IsHighlighted);
+
+    private void BuildLogicCommands()
+    {
+        References = new ReferencesViewModel(() => _logic);
+        GoTo = new GoToViewModel(() => _analysis, () => _routine?.Routine, GoToItem);
+        BackCommand = new RelayCommand(() => Travel(_back, _forward), () => _back.Count > 0);
+        ForwardCommand = new RelayCommand(() => Travel(_forward, _back), () => _forward.Count > 0);
+        FollowCommand = new RelayParameterCommand(o => Follow(o as LadderTarget), o => o is LadderTarget);
+        CrossReferenceCommand = new RelayParameterCommand(o => CrossReferenceOf(OperandIn(o)));
+        GoToWriterCommand = new RelayParameterCommand(o => GoToWriter(OperandIn(o)));
+        NextUseCommand = new RelayCommand(() => StepUse(1));
+        PreviousUseCommand = new RelayCommand(() => StepUse(-1));
+        ShowCallersCommand = new RelayCommand(ShowCallers, () => _routine is not null);
+        BuildRungEditCommands();
+    }
+
+    private static string? OperandIn(object? o) => o as string ?? (o as LadderTarget)?.Operand;
+
+    /// <summary>A click on a rung marks it: what F2 edits, and where Back comes back to.</summary>
+    public void SelectLine(LogicLineViewModel line)
+    {
+        if (_routine is { } routine && routine.Lines.Contains(line))
+        {
+            foreach (LogicLineViewModel l in routine.Lines)
+            {
+                l.IsHighlighted = ReferenceEquals(l, line);
+            }
+
+            References.Mark(routine.Title, line.ProjectLocation);
+        }
+    }
+
+    /// <summary>Where the call goes, if the target is one.</summary>
+    public RoutineInfo? CallTarget(LadderTarget? target)
+    {
+        RoutineInfo? called = _logic?.TargetOf(_routine?.Routine, target?.Instruction);
+
+        // On an AOI's box only its title is the call; its rows are tags.
+        return called is null || target?.Operand is null || Same(target.Operand, called.Name) && !called.OwnerIsAoi ? called : null;
+    }
+
+    public void Follow(LadderTarget? target)
+    {
+        if (CallTarget(target) is { } called)
+        {
+            Visit(called, null);
+        }
+        else if (target?.Operand is { } operand)
+        {
+            CrossReferenceOf(operand);
+        }
+    }
+
+    /// <summary>Follows a name in a line of structured text: a routine after JSR, otherwise a tag.</summary>
+    public void FollowName(string name)
+    {
+        if (_logic?.Find(_routine?.Routine, name) is null && _logic?.RoutineBeside(_routine?.Routine, name) is { } routine)
+        {
+            Visit(routine, null);
+        }
+        else
+        {
+            CrossReferenceOf(name);
+        }
+    }
+
+    /// <summary>Lists every use of an operand under the logic. False when it names no tag.</summary>
+    public bool CrossReferenceOf(string? operand)
+    {
+        if (string.IsNullOrWhiteSpace(operand))
+        {
+            return false;
+        }
+
+        if (_logic?.Find(_routine?.Routine, operand) is not { } found)
+        {
+            LogicMessage = TagReference.BaseNames(operand).Count > 0 ? $"{operand} is not declared in this export." : null;
+            return false;
+        }
+
+        Show(found);
+        return true;
+    }
+
+    private void Show(OperandReferences found)
+    {
+        LogicMessage = null;
+        References.Show(found);
+        References.IsOpen = true;
+        if (_routine is { } r)
+        {
+            References.Mark(r.Title, SelectedLine?.ProjectLocation);
+        }
+    }
+
+    public void GoToWriter(string? operand)
+    {
+        if ((operand ?? References.Operand) is not { } asked)
+        {
+            LogicMessage = "Click an operand on a rung first.";
+            return;
+        }
+
+        if (!CrossReferenceOf(asked))
+        {
+            return;
+        }
+
+        IReadOnlyList<ReferenceRowViewModel> writers = References.Writers;
+        if (writers.Count == 0)
+        {
+            LogicMessage = $"Nothing in this export's logic writes {References.Operand}. It may be an input, or written by an HMI, a message or another controller.";
+            return;
+        }
+
+        // On one of them already: the next, round to the first. That is how two coils show themselves.
+        int at = _routine is { } r ? writers.ToList().FindIndex(w => w.IsAt(r.Title, SelectedLine?.ProjectLocation)) : -1;
+        ReferenceRowViewModel next = writers[(at + 1) % writers.Count];
+        GoToUse(next);
+        LogicMessage = writers.Count == 1
+            ? at == 0 ? $"This is the only rung that writes {References.Operand}." : null
+            : $"{writers.Count} places write {References.Operand}; go again for the next one.";
+    }
+
+    /// <summary>Opens the rung a cross-reference row is about.</summary>
+    public void GoToUse(ReferenceRowViewModel? row)
+    {
+        if (row is not null && _logic?.Routine(row.Use.Routine) is { } routine)
+        {
+            References.Selected = row;
+            Visit(routine, row.Use.Location);
+        }
+    }
+
+    private void StepUse(int by)
+    {
+        IReadOnlyList<ReferenceRowViewModel> rows = References.Rows;
+        if (rows.Count == 0)
+        {
+            return;
+        }
+
+        int at = References.Selected is { } s ? rows.ToList().IndexOf(s) : by > 0 ? -1 : 0;
+        GoToUse(rows[(at + by + rows.Count) % rows.Count]);
+    }
+
+    private void ShowCallers()
+    {
+        if (_routine is { } shown && _logic is not null)
+        {
+            LogicMessage = null;
+            References.ShowCallers(shown.Routine, _logic.CallersOf(shown.Routine));
+            References.IsOpen = true;
+            SelectedTab = LogicTab;
+        }
+    }
+
+    private void GoToItem(GoToItem item)
+    {
+        if (item.Routine is { } routine)
+        {
+            Visit(routine, item.Location);
+        }
+        else if (item.Tag is { } tag && _logic is not null)
+        {
+            if (_selectedTab != LogicTab)
+            {
+                Remember();
+                SelectedTab = LogicTab;
+            }
+
+            Show(_logic.Find(tag, item.Rest));
+        }
+    }
+
+    /// <summary>Puts a routine on the Logic tab at a rung, remembering where that was left from.</summary>
+    private void Visit(RoutineInfo routine, int? location)
+    {
+        Remember();
+        Arrive(routine, location);
+    }
+
+    private void Arrive(RoutineInfo routine, int? location)
+    {
+        LogicMessage = null;
+        bool other = _routine is null || !ReferenceEquals(_routine.Routine, routine);
+        if (other)
+        {
+            KeepRungEdit();
+            Routine = ViewOf(routine);
+        }
+
+        // Structured text cannot be drawn, and a highlighted ST line needs the text view; a rung
+        // keeps whichever view the person chose.
+        int index = _routine!.Highlight(location);
+        SelectedTab = LogicTab;
+        References.Mark(routine.QualifiedName, location);
+        if (index >= 0 || (other && _routine.Lines.Count > 0))
+        {
+            // Another routine with no rung named starts at its top, not where the last was scrolled to.
+            LineFocusRequested?.Invoke(this, Math.Max(index, 0));
+        }
+        else if (location is not null && _routine.Lines.Count > 0)
+        {
+            LogicMessage = "That rung is not in the version shown - it may have been removed by your edits. Show original has it.";
+        }
+    }
+
+    private Place Here() => new(_selectedTab, _routine?.Routine.QualifiedName, SelectedLine is { ProjectLocation: >= 0 and var at } ? at : null);
+
+    private void Remember()
+    {
+        Place here = Here();
+        if (_back.LastOrDefault() != here)
+        {
+            _back.Add(here);
+            if (_back.Count > HistoryLimit)
+            {
+                _back.RemoveAt(0);
+            }
+        }
+
+        _forward.Clear();
+        NotifyTravel();
+    }
+
+    private void Travel(List<Place> from, List<Place> to)
+    {
+        // Somewhere already on screen is not a step: clicking a rung and jumping to it, say.
+        Place here = Here();
+        while (from.Count > 0 && from[^1] == here)
+        {
+            from.RemoveAt(from.Count - 1);
+        }
+
+        if (from.Count > 0)
+        {
+            Place place = from[^1];
+            from.RemoveAt(from.Count - 1);
+            to.Add(here);
+            if (place.Routine is { } name && _logic?.Routine(name) is { } routine)
+            {
+                Arrive(routine, place.Location);
+            }
+
+            SelectedTab = place.Tab;
+        }
+
+        NotifyTravel();
+    }
+
+    private void NotifyTravel()
+    {
+        BackCommand.NotifyCanExecuteChanged();
+        ForwardCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>
+    /// A project was read: a new index. The way back survives a reload of the same controller -
+    /// writing the drafts into the export reads it again - and is dropped for another one.
+    /// </summary>
+    private void ResetNavigation(ProjectAnalysis? analysis)
+    {
+        bool same = analysis is not null && Same(_controller, analysis.Project.Controller.Name);
+        _controller = analysis?.Project.Controller.Name;
+        _logic = analysis is null ? null : new LogicReferences(analysis);
+        LogicMessage = null;
+        GoTo.IsOpen = false;
+        References.Clear();
+        if (!same)
+        {
+            _back.Clear();
+            _forward.Clear();
+        }
+
+        NotifyTravel();
+    }
+
+    private string? _controller;
+
+    private void OnRoutineChanged()
+    {
+        SelectInOrganizer();
+        ShowCallersCommand.NotifyCanExecuteChanged();
+        NotifyRungEditCommands();
+    }
+
+    /// <summary>
+    /// The organizer follows the routine on screen, however it was reached. The field is set before
+    /// the node is selected, so the tree telling the view model about it is not a second visit.
+    /// </summary>
+    private void SelectInOrganizer()
+    {
+        if (_routine?.Routine is not { } routine
+            || Navigator.Select(root => PathTo(root, routine)).FirstOrDefault(p => p.Count > 0) is not { } path)
+        {
+            return;
+        }
+
+        NavNodeViewModel node = path[^1];
+        if (ReferenceEquals(node, _selectedNode))
+        {
+            return;
+        }
+
+        foreach (NavNodeViewModel parent in path.Take(path.Count - 1))
+        {
+            parent.IsExpanded = true;
+        }
+
+        _selectedNode = node;
+        OnPropertyChanged(nameof(SelectedNode));
+        node.IsSelected = true;
+    }
+
+    private static List<NavNodeViewModel> PathTo(NavNodeViewModel from, RoutineInfo routine)
+    {
+        if (ReferenceEquals(from.Target, routine) || from.Target is AoiInfo aoi && routine.OwnerIsAoi && Same(aoi.Name, routine.Owner))
+        {
+            return [from];
+        }
+
+        foreach (NavNodeViewModel child in from.Children)
+        {
+            if (PathTo(child, routine) is { Count: > 0 } rest)
+            {
+                return [from, .. rest];
+            }
+        }
+
+        return [];
+    }
+
+    private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+}

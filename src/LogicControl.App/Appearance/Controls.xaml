@@ -1611,6 +1611,7 @@
     <Setter Property="AccentBrush" Value="{DynamicResource accent-on-chrome}" />
     <Setter Property="BoxFill" Value="{DynamicResource accent-soft}" />
     <Setter Property="HoverFill" Value="{DynamicResource bg-3}" />
+    <Setter Property="MarkFill" Value="{DynamicResource row-warn}" />
     <Setter Property="ProblemBrush" Value="{DynamicResource bad}" />
     <Setter Property="FontFamily" Value="{DynamicResource mono}" />
     <Setter Property="FontSize" Value="{DynamicResource ui-font}" />

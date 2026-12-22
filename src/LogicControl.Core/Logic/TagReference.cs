@@ -91,6 +91,146 @@ public static class TagReference
     }
 
     /// <summary>
+    /// Every tag the text mentions with its whole path - <c>Robot.Slot[1].Ready</c>, not just
+    /// <c>Robot</c> - in order of appearance, an index's own tags after the tag they index. Spaces
+    /// are dropped, so two spellings of one operand compare equal.
+    /// </summary>
+    public static IReadOnlyList<TagSpan> FullNames(string? text)
+    {
+        var spans = new List<TagSpan>();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return spans;
+        }
+
+        // BaseNames decides what is a tag; this finds each one again and reads on past it.
+        int from = 0;
+        foreach (string name in BaseNames(text))
+        {
+            int at = IndexOfName(text, name, from);
+            if (at < 0)
+            {
+                continue;
+            }
+
+            from = at + name.Length;
+            int end = EndOfPath(text, from);
+            spans.Add(new TagSpan(string.Concat(text[at..end].Where(c => !char.IsWhiteSpace(c))), name, at, end - at));
+        }
+
+        return spans;
+    }
+
+    /// <summary>The innermost tag whose text covers character <paramref name="index"/> - what a click in a line of structured text means.</summary>
+    public static TagSpan? At(string? text, int index) =>
+        FullNames(text).Where(s => index >= s.Start && index < s.Start + s.Length).MinBy(s => s.Length);
+
+    /// <summary>
+    /// Whether two paths of one tag can mean the same data: equal, or one inside the other
+    /// (<c>Robot</c> and <c>Robot.Ready</c>). An index that is a tag can be any element, so
+    /// <c>Alarm[Idx]</c> overlaps <c>Alarm[3]</c>.
+    /// </summary>
+    public static bool Overlaps(string a, string b)
+    {
+        ArgumentNullException.ThrowIfNull(a);
+        ArgumentNullException.ThrowIfNull(b);
+        List<string> x = Steps(a);
+        List<string> y = Steps(b);
+        for (int i = 0; i < Math.Min(x.Count, y.Count); i++)
+        {
+            bool index = x[i][0] == '[' && y[i][0] == '[';
+            if (!string.Equals(x[i], y[i], StringComparison.OrdinalIgnoreCase) && !(index && (IsVariable(x[i]) || IsVariable(y[i]))))
+            {
+                return false;
+            }
+        }
+
+        return true;
+
+        static bool IsVariable(string step) => step.Any(char.IsAsciiLetter);
+    }
+
+    /// <summary>"Rack[2,Idx].Data.3" as "Rack", "[2,Idx]", ".Data", ".3".</summary>
+    private static List<string> Steps(string path)
+    {
+        var steps = new List<string>();
+        int start = 0, depth = 0;
+        for (int i = 0; i < path.Length; i++)
+        {
+            char c = path[i];
+            if (depth == 0 && i > start && (c == '.' || c == '['))
+            {
+                steps.Add(path[start..i]);
+                start = i;
+            }
+
+            depth += c == '[' ? 1 : c == ']' ? -1 : 0;
+        }
+
+        if (start < path.Length)
+        {
+            steps.Add(path[start..]);
+        }
+
+        return steps;
+    }
+
+    private static int IndexOfName(string text, string name, int from)
+    {
+        for (int at = text.IndexOf(name, from, StringComparison.Ordinal); at >= 0; at = text.IndexOf(name, at + 1, StringComparison.Ordinal))
+        {
+            int end = at + name.Length;
+            bool startsWord = at == 0 || !(RungParser.IsIdentPart(text[at - 1]) || text[at - 1] is '.' or '#' or ':');
+            if (startsWord && (end == text.Length || !RungParser.IsIdentPart(text[end])))
+            {
+                return at;
+            }
+        }
+
+        return -1;
+    }
+
+    private static int EndOfPath(string text, int i)
+    {
+        while (i < text.Length)
+        {
+            if (text[i] == '.' && i + 1 < text.Length && (RungParser.IsIdentPart(text[i + 1]) || text[i + 1] == '['))
+            {
+                i++;
+                while (i < text.Length && RungParser.IsIdentPart(text[i]))
+                {
+                    i++;
+                }
+            }
+            else if (text[i] == '[')
+            {
+                int depth = 0, at = i;
+                for (; at < text.Length; at++)
+                {
+                    depth += text[at] == '[' ? 1 : text[at] == ']' ? -1 : 0;
+                    if (depth == 0)
+                    {
+                        break;
+                    }
+                }
+
+                if (at == text.Length)
+                {
+                    return i;
+                }
+
+                i = at + 1;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        return i;
+    }
+
+    /// <summary>
     /// For a module tag, the prefix that identifies the module; otherwise null.
     ///
     /// <para>Remote modules are named: <c>VFD_101:I</c> is module VFD_101. Modules in the local
@@ -113,3 +253,6 @@ public static class TagReference
         return second.Length > 0 && second.All(char.IsAsciiDigit) ? $"{name}:{second}" : name;
     }
 }
+
+/// <summary>A tag named in a piece of logic: its whole path, its base name, and where in the text it stands.</summary>
+public sealed record TagSpan(string Path, string BaseName, int Start, int Length);

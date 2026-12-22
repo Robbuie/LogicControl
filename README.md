@@ -10,7 +10,9 @@ back as L5X for Studio 5000 to import.
   path ends and which rung fires it, and GSV module-status reads.
 - **Tags** - every tag with read/write counts and a cross-reference to each rung or ST line.
 - **Logic** - ladder drawn with rails, contacts, coils, boxes and branches (or the neutral text,
-  Ctrl+L). Click an operand to open its tag.
+  Ctrl+L). Click an operand to list every use of it under
+  the ladder, Ctrl+click for the rung that writes it, a JSR or Add-On to step into it; Back,
+  Forward and Ctrl+G get around. Double-click a rung to edit it right there.
 - **System** - the controller drawn as a system: bridges, devices and every link, coloured by kind.
   Add the other controllers' exports and they join into one plant, checked across controllers:
   consumed tags nobody produces, type and RPI mismatches, messages to tags that are not there, two

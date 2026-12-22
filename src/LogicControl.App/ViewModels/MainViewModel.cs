@@ -21,7 +21,7 @@ namespace LogicControl.App.ViewModels;
 /// window - the await brings the result back on whatever context called it, which in the app is
 /// the UI thread.</para>
 /// </summary>
-public sealed class MainViewModel : ObservableObject
+public sealed partial class MainViewModel : ObservableObject
 {
     public const int OverviewTab = 0;
     public const int HardwareTab = 1;
@@ -130,6 +130,7 @@ public sealed class MainViewModel : ObservableObject
                 }
             },
             () => _routine?.IsEdited == true);
+        BuildLogicCommands();
         Develop.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(DevelopViewModel.Title))
@@ -202,7 +203,7 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>Drafts a change to a Generic Ethernet module - its RPI, sizes, address - in the Develop tab.</summary>
     public RelayParameterCommand EditModuleCommand { get; }
 
-    /// <summary>Edits one rung - what double-clicking a rung on the Logic tab does.</summary>
+    /// <summary>Opens the Develop tab's editor at one rung. The Logic tab edits in place: <see cref="EditHereCommand"/>.</summary>
     public RelayParameterCommand EditRungCommand { get; }
 
     /// <summary>Drops the draft that edits the routine on screen. The history keeps it.</summary>
@@ -254,7 +255,10 @@ public sealed class MainViewModel : ObservableObject
         bool edited = !_showOriginal && Develop.EditOf(shown.Routine) is not null;
         if (force || edited || shown.IsEdited)
         {
+            int? marked = SelectedLine?.ProjectLocation;
             Routine = ViewOf(shown.Routine);
+            _routine!.Highlight(marked);
+            ReattachRungEdit();
         }
 
         OnPropertyChanged(nameof(RoutineHasEdits));
@@ -468,6 +472,7 @@ public sealed class MainViewModel : ObservableObject
         {
             if (SetProperty(ref _routine, value))
             {
+                OnRoutineChanged();
                 OnPropertyChanged(nameof(HasRoutine));
                 OnPropertyChanged(nameof(LadderVisible));
                 OnPropertyChanged(nameof(TextVisible));
@@ -624,7 +629,7 @@ public sealed class MainViewModel : ObservableObject
     /// </summary>
     public event EventHandler<int>? LineFocusRequested;
 
-    /// <summary>Opens the tag an operand names - what clicking an operand in the ladder does.</summary>
+    /// <summary>Opens the tag an operand names on the Tags tab - "Show in Tags" on a rung's right-click menu.</summary>
     public RelayParameterCommand ShowOperandCommand { get; }
 
     public RelayCommand ReloadCommand { get; }
@@ -720,10 +725,12 @@ public sealed class MainViewModel : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(analysis);
         Loading(analysis);
+        KeepRungEdit();
         Search.Clear();
 
         _analysis = analysis;
         _filePath ??= analysis.Project.SourcePath;
+        ResetNavigation(analysis);
         Develop.AttachProject(analysis.Project);
 
         // Findings by subject, so a module's row and a routine's node can show their worst one.
@@ -788,6 +795,8 @@ public sealed class MainViewModel : ObservableObject
 
     public void Close()
     {
+        KeepRungEdit();
+        ResetNavigation(null);
         Develop.AttachProject(null);
         _analysis = null;
         _filePath = null;
@@ -816,17 +825,15 @@ public sealed class MainViewModel : ObservableObject
         switch (node.Target)
         {
             case RoutineInfo routine:
-                Routine = ViewOf(routine);
-                SelectedTab = LogicTab;
+                Visit(routine, null);
                 break;
 
             case HardwareNode hardware:
                 ShowModule(hardware);
                 break;
 
-            case AoiInfo aoi when aoi.Routines.Count > 0:
-                Routine = ViewOf(aoi.Routines[0]);
-                SelectedTab = LogicTab;
+            case AoiInfo aoi when LogicReferences.LogicOf(aoi) is { } logic:
+                Visit(logic, null);
                 break;
 
             case string tab when int.TryParse(tab, NumberStyles.Integer, CultureInfo.InvariantCulture, out int index):
@@ -856,20 +863,7 @@ public sealed class MainViewModel : ObservableObject
             return false;
         }
 
-        if (_routine is null || !ReferenceEquals(_routine.Routine, routine))
-        {
-            Routine = ViewOf(routine);
-        }
-
-        // Structured text cannot be drawn, and a highlighted ST line needs the text view; a rung
-        // keeps whichever view the person chose.
-        int index = _routine!.Highlight(site.Location);
-        SelectedTab = LogicTab;
-        if (index >= 0)
-        {
-            LineFocusRequested?.Invoke(this, index);
-        }
-
+        Visit(routine, site.Location);
         return true;
     }
 
@@ -910,6 +904,7 @@ public sealed class MainViewModel : ObservableObject
             ?? _allTags.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase) && t.Tag.Scope is null)
             ?? _allTags.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));
 
+        Remember();
         Filter = name;
         SelectedTag = row;
         SelectedTab = TagsTab;

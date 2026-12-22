@@ -24,10 +24,17 @@ public sealed partial class CrossReference
     private readonly Dictionary<string, int> _moduleUses = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<TagUse>> _unresolved = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<InstructionSite> _sites = [];
+    private readonly ScopeTable _scopes;
 
-    private CrossReference()
-    {
-    }
+    private CrossReference(ScopeTable scopes) => _scopes = scopes;
+
+    /// <summary>
+    /// The key in <see cref="Uses"/> for a tag's base name as written in <paramref name="owner"/>'s
+    /// logic - its own tag before the controller's - or null when nothing of that name is declared
+    /// there. A module tag is its own key.
+    /// </summary>
+    public string? KeyOf(string? owner, bool ownerIsAoi, string baseName) =>
+        TagReference.ModuleOf(baseName) is not null ? baseName : _scopes.Resolve(owner, ownerIsAoi, baseName);
 
     /// <summary>Every instruction in every readable routine, ladder and ST, in project order.</summary>
     public IReadOnlyList<InstructionSite> Instructions => _sites;
@@ -52,8 +59,8 @@ public sealed partial class CrossReference
     {
         ArgumentNullException.ThrowIfNull(project);
 
-        var xref = new CrossReference();
         var scopes = new ScopeTable(project);
+        var xref = new CrossReference(scopes);
         var called = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         Dictionary<string, AoiInfo> aois = project.AddOnInstructions
             .GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase)

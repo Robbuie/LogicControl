@@ -69,7 +69,10 @@ public sealed class RungListViewModel : ObservableObject
     public string Summary => $"{Items.Count.ToString(CultureInfo.InvariantCulture)} rung{(Items.Count == 1 ? string.Empty : "s")}";
 
     /// <summary>Common shapes for the quick-insert row: a contact, a coil, a branch, a timer...</summary>
-    public IReadOnlyList<SnippetViewModel> Snippets { get; } =
+    public IReadOnlyList<SnippetViewModel> Snippets => CommonSnippets;
+
+    /// <summary>The same shapes, for the rung editor on the Logic tab.</summary>
+    public static IReadOnlyList<SnippetViewModel> CommonSnippets { get; } =
     [
         new("-| |-", "XIC(?)", "Examine if closed"),
         new("-|/|-", "XIO(?)", "Examine if open"),

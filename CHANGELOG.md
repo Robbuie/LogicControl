@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.10.0 - get around and edit on the Logic tab
+
+- **Cross-reference under the logic.** Click an operand and every use of it is listed below the
+  ladder with its rung, and marked on every rung drawn. Click a use to go there; the list stays.
+  Narrowed to the member clicked (writes to the whole tag count), or the whole tag, or writes
+  only. Aliases are followed both ways.
+- **Go to where it is written**: Ctrl+click an operand or F12; again for the next coil.
+  F3 / Shift+F3 walk the uses.
+- **Step into calls**: click a JSR or an Add-On's title to open it; Callers lists what calls the
+  routine on screen.
+- **Back and Forward** (Alt+Left / Alt+Right, the mouse's side buttons, the toolbar) from any jump.
+- **Go to** (Ctrl+G): a rung number, a routine, "Motors 12", an Add-On or a tag.
+- Tags and routines in structured text and neutral text are clickable too. Hovering an operand
+  shows its type, description, alias and use counts. The organizer follows the routine on screen.
+- **Edit a rung where it is drawn**: double-click or F2, with the ladder and checks as you type;
+  Ctrl+Enter keeps it, Esc leaves it. Right-click to insert, delete, copy, paste, swap XIC/XIO or
+  OTE/OTL/OTU, hold a rung false with an AFI, or put a rung back as the project has it. Each is a
+  revision of the same draft the Develop tab edits. Edit all in Develop opens the whole routine.
+
 ## 0.9.0 - Claude writes files
 
 - **Claude makes and changes files** in the workspace folder and the open export's folder, without

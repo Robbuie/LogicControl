@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using LogicControl.App.ViewModels;
 using LogicControl.Core.Logic;
 
 namespace LogicControl.App.Views;
@@ -16,8 +17,10 @@ namespace LogicControl.App.Views;
 /// <c>{DynamicResource}</c>, so a theme or accent change repaints every rung - OnRender itself never
 /// looks a colour up.</para>
 ///
-/// <para>Clicking an operand runs <see cref="OperandCommand"/> with the operand's text; the main
-/// window uses it to jump to that tag. Hovering an instruction shows what it is.</para>
+/// <para>Clicking an operand, or the title of a box, runs <see cref="FollowCommand"/> with a
+/// <see cref="LadderTarget"/>; with Ctrl held it runs <see cref="WriterCommand"/>. Hovering shows
+/// what the instruction and the operand are, and <see cref="MarkedOperand"/> is drawn marked
+/// wherever it appears, so a signal can be followed down a routine by eye.</para>
 /// </summary>
 public sealed class LadderRungView : FrameworkElement
 {
@@ -25,8 +28,18 @@ public sealed class LadderRungView : FrameworkElement
 
     public static readonly DependencyProperty ShapesProperty = Register(nameof(Shapes), typeof(Func<string, InstructionShape?>), null, measure: true);
 
-    public static readonly DependencyProperty OperandCommandProperty = DependencyProperty.Register(
-        nameof(OperandCommand), typeof(ICommand), typeof(LadderRungView));
+    public static readonly DependencyProperty FollowCommandProperty = DependencyProperty.Register(
+        nameof(FollowCommand), typeof(ICommand), typeof(LadderRungView));
+
+    public static readonly DependencyProperty WriterCommandProperty = DependencyProperty.Register(
+        nameof(WriterCommand), typeof(ICommand), typeof(LadderRungView));
+
+    public static readonly DependencyProperty DescribeProperty = DependencyProperty.Register(
+        nameof(Describe), typeof(Func<string, string?>), typeof(LadderRungView));
+
+    public static readonly DependencyProperty MarkedOperandProperty = Register(nameof(MarkedOperand), typeof(string), null);
+
+    public static readonly DependencyProperty MarkFillProperty = Register(nameof(MarkFill), typeof(Brush), Brushes.Transparent);
 
     public static readonly DependencyProperty WireBrushProperty = Register(nameof(WireBrush), typeof(Brush), Brushes.Gray);
 
@@ -75,11 +88,35 @@ public sealed class LadderRungView : FrameworkElement
         set => SetValue(ShapesProperty, value);
     }
 
-    public ICommand? OperandCommand
+    /// <summary>What a click on an operand or a box's title runs, with a <see cref="LadderTarget"/>.</summary>
+    public ICommand? FollowCommand
     {
-        get => (ICommand?)GetValue(OperandCommandProperty);
-        set => SetValue(OperandCommandProperty, value);
+        get => (ICommand?)GetValue(FollowCommandProperty);
+        set => SetValue(FollowCommandProperty, value);
     }
+
+    /// <summary>What Ctrl+click on an operand runs.</summary>
+    public ICommand? WriterCommand
+    {
+        get => (ICommand?)GetValue(WriterCommandProperty);
+        set => SetValue(WriterCommandProperty, value);
+    }
+
+    /// <summary>What an operand is, for the tooltip.</summary>
+    public Func<string, string?>? Describe
+    {
+        get => (Func<string, string?>?)GetValue(DescribeProperty);
+        set => SetValue(DescribeProperty, value);
+    }
+
+    /// <summary>The operand being followed, marked on every rung that has it.</summary>
+    public string? MarkedOperand
+    {
+        get => (string?)GetValue(MarkedOperandProperty);
+        set => SetValue(MarkedOperandProperty, value);
+    }
+
+    public Brush MarkFill { get => (Brush)GetValue(MarkFillProperty); set => SetValue(MarkFillProperty, value); }
 
     public Brush WireBrush { get => (Brush)GetValue(WireBrushProperty); set => SetValue(WireBrushProperty, value); }
 
@@ -169,6 +206,11 @@ public sealed class LadderRungView : FrameworkElement
 
         foreach (LadderElement e in d.Elements)
         {
+            if (!e.IsBox && IsMarked(e.Label))
+            {
+                dc.DrawRoundedRectangle(MarkFill, null, Rect(e.Bounds), 4, 4);
+            }
+
             if (ReferenceEquals(e, _hover))
             {
                 dc.DrawRoundedRectangle(HoverFill, null, Rect(e.Bounds), 4, 4);
@@ -279,6 +321,11 @@ public sealed class LadderRungView : FrameworkElement
         foreach (LadderBoxRow row in e.Rows)
         {
             double y = box.Y + m.BoxTitleHeight + row.Index * m.BoxRowHeight;
+            if (IsMarked(row.Value))
+            {
+                dc.DrawRectangle(MarkFill, null, new Rect(box.X + 1, y, Math.Max(0, box.Width - 2), m.BoxRowHeight));
+            }
+
             FormattedText name = Format(row.Name, MutedBrush, dpi);
             bool hot = ReferenceEquals(row, _hoverRow);
             FormattedText value = Format(row.Value, hot ? AccentBrush : InkBrush, dpi);
@@ -291,6 +338,10 @@ public sealed class LadderRungView : FrameworkElement
             dc.DrawText(value, new Point(box.Right - m.BoxPad - value.WidthIncludingTrailingWhitespace, y));
         }
     }
+
+    private bool IsMarked(string operand) =>
+        MarkedOperand is { Length: > 0 } marked
+        && TagReference.FullNames(operand).Any(t => string.Equals(t.Path, marked, StringComparison.OrdinalIgnoreCase));
 
     private void DrawCentred(DrawingContext dc, string text, Brush brush, double cx, double y, double dpi, bool small)
     {
@@ -326,8 +377,9 @@ public sealed class LadderRungView : FrameworkElement
         {
             _hover = hit;
             _hoverRow = row;
-            Cursor = OperandOf(hit, row) is null ? null : Cursors.Hand;
-            ToolTip = hit is null ? null : $"{hit.Shape.Mnemonic} - {hit.Shape.Summary}";
+            LadderTarget? target = TargetOf(hit, row);
+            Cursor = target is not null && FollowCommand is not null && (target.Operand is not null || CanOpen(target)) ? Cursors.Hand : null;
+            ToolTip = hit is null ? null : TipOf(hit, target);
             InvalidateVisual();
         }
     }
@@ -347,11 +399,32 @@ public sealed class LadderRungView : FrameworkElement
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
-        if (OperandOf(_hover, _hoverRow) is { } operand && OperandCommand is { } command && command.CanExecute(operand))
+        if (TargetOf(_hover, _hoverRow) is not { } target)
         {
-            command.Execute(operand);
+            return;
+        }
+
+        bool writer = Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && target.Operand is not null;
+        ICommand? command = writer ? WriterCommand : FollowCommand;
+        if (command?.CanExecute(target) == true)
+        {
+            command.Execute(target);
             e.Handled = true;
         }
+    }
+
+    /// <summary>What is under the pointer now - for the rung's right-click menu.</summary>
+    public LadderTarget? PointerTarget => TargetOf(_hover, _hoverRow);
+
+    /// <summary>An instruction LogicControl has no built-in shape for is an AOI call: its title opens it.</summary>
+    private static bool CanOpen(LadderTarget target) =>
+        target.Instruction is { } i && (i.Mnemonic.Equals("JSR", StringComparison.OrdinalIgnoreCase) || InstructionSignatures.Find(i.Mnemonic) is null);
+
+    private string TipOf(LadderElement element, LadderTarget? target)
+    {
+        string about = $"{element.Shape.Mnemonic} - {element.Shape.Summary}";
+        string? operand = target?.Operand is { } o ? Describe?.Invoke(o) : null;
+        return operand is null ? about : $"{operand}\n\n{about}";
     }
 
     private static LadderBoxRow? RowAt(LadderElement box, double y)
@@ -360,6 +433,9 @@ public sealed class LadderRungView : FrameworkElement
         int index = (int)Math.Floor((y - box.Symbol.Y - m.BoxTitleHeight) / m.BoxRowHeight);
         return index >= 0 && index < box.Rows.Count ? box.Rows[index] : null;
     }
+
+    private static LadderTarget? TargetOf(LadderElement? element, LadderBoxRow? row) =>
+        element is null ? null : new LadderTarget(element.Instruction, OperandOf(element, row));
 
     /// <summary>The operand a click means: the contact's or coil's tag, or the box row under the pointer.</summary>
     private static string? OperandOf(LadderElement? element, LadderBoxRow? row)

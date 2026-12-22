@@ -511,6 +511,54 @@ public sealed class DevelopViewModel : ObservableObject
         }
     }
 
+    /// <summary>What a rung in <paramref name="routine"/> can refer to, drafts included - for checking one as it is typed on the Logic tab.</summary>
+    public RungScope ScopeOf(RoutineInfo routine)
+    {
+        ArgumentNullException.ThrowIfNull(routine);
+        if (!routine.OwnerIsAoi)
+        {
+            return RungScope.ForProgram(_context, routine.Owner);
+        }
+
+        AoiDraft? aoi = _set.AddOnInstructions.FirstOrDefault(a => Same(a.Name, routine.Owner))
+            ?? (_project?.AddOnInstructions.FirstOrDefault(a => Same(a.Name, routine.Owner)) is { } original ? DraftsFromProject.Aoi(original) : null);
+        return aoi is null ? RungScope.ForProgram(_context, routine.Owner) : RungScope.ForAoi(_context, aoi);
+    }
+
+    /// <summary>
+    /// Changes the rungs that edit a project routine, starting the draft if there is none, as one
+    /// revision. What the Logic tab's own edits go through; the Develop tab shows the same draft.
+    /// </summary>
+    public void EditRungs(RoutineInfo routine, string label, Action<List<RungDraft>> change)
+    {
+        ArgumentNullException.ThrowIfNull(routine);
+        ArgumentNullException.ThrowIfNull(change);
+        CommitPending();
+        if (EditOf(routine) is null)
+        {
+            EditCopyOf(routine);
+        }
+
+        object? draft = routine.OwnerIsAoi
+            ? _set.AddOnInstructions.FirstOrDefault(a => Same(a.Name, routine.Owner))
+            : DraftOf(routine);
+        List<RungDraft>? rungs = draft switch
+        {
+            AoiDraft a => a.Logic,
+            RoutineDraft r => r.Rungs,
+            _ => null,
+        };
+        if (rungs is null)
+        {
+            return;
+        }
+
+        change(rungs);
+        Rebuild(draft);
+        Commit(label);
+        Message = $"{label} on the Logic tab. Export it, or write it into the project, to take it to Studio 5000.";
+    }
+
     /// <summary>Drops the edits to a project routine: its draft goes, and the Logic tab shows the project again.</summary>
     public void DiscardEdits(RoutineInfo routine)
     {

@@ -86,7 +86,7 @@ public sealed class RoutineViewModel
         int index = -1;
         for (int i = 0; i < Lines.Count; i++)
         {
-            bool hit = location is { } at && Lines[i].ProjectLocation == at;
+            bool hit = location is >= 0 && Lines[i].ProjectLocation == location;
             Lines[i].IsHighlighted = hit;
             if (hit && index < 0)
             {
@@ -204,6 +204,7 @@ public sealed class LogicLineViewModel(string number, string? comment, IReadOnly
     : ObservableObject
 {
     private bool _highlighted;
+    private RungEditViewModel? _edit;
 
     /// <summary>The rung number or ST line index, as findings and cross-references name it.</summary>
     public int Location { get; init; }
@@ -227,6 +228,13 @@ public sealed class LogicLineViewModel(string number, string? comment, IReadOnly
     {
         get => _highlighted;
         set => SetProperty(ref _highlighted, value);
+    }
+
+    /// <summary>The edit open on this line - shown under the rung - or null.</summary>
+    public RungEditViewModel? Edit
+    {
+        get => _edit;
+        set => SetProperty(ref _edit, value);
     }
 
     /// <summary>The rung's neutral text, or null for a structured text line.</summary>

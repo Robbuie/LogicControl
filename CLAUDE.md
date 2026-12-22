@@ -64,7 +64,8 @@ src/LogicControl.App/         WPF shell
     Composition/              paths, MVVM plumbing
     Diagnostics/              build info, settings.json, update check/download/apply (from NetControl)
     ViewModels/               WPF-free; everything the window shows. Develop/ is the Develop tab,
-                              Assistant/ the Claude panel
+                              Assistant/ the Claude panel, Logic/ the Logic tab's cross-reference,
+                              Go to box and rung editor (MainViewModel.Navigation.cs, .RungEdits.cs)
     Views/                    MainWindow, AppearanceWindow, UpdateWindow, LadderRungView, TopologyView
 tests/LogicControl.Tests/     xUnit, net10.0-windows (references the App); Fixtures/Line3.L5X and
                               RobotCell.L5X (the controller Line3 talks to - the plant tests), AlarmCell.L5X (both alarm
@@ -111,6 +112,11 @@ installer/                    Inno Setup script; tools/publish.ps1 builds exe + 
   Preset/Accum is what Studio exports and is not flagged.
 - `LadderRungView` and `TopologyView` draw in OnRender; their colours are dependency properties fed
   from tokens by the `LadderRung` and `Topology` styles. Never look a brush up inside OnRender.
+- **Every jump into the logic goes through `MainViewModel.Visit`**, which records where the person
+  was; setting Routine directly loses Back. What an operand means - scope, member, alias, writers,
+  call target - is answered by `LogicReferences` (engine), never worked out in a view.
+- **The Logic tab edits the same draft as Develop**, through `DevelopViewModel.EditRungs` (one
+  revision a change). A half-typed rung is kept as a draft when the person goes elsewhere.
 - **Every change to the drafts is a revision.** A structural action (new, delete, template,
   revert, Claude's tools) calls `CommitPending()` *before* it changes the set and `Commit(label)`
   after; typing calls `Changed()`, which batches per draft and per minute. Get the order wrong and

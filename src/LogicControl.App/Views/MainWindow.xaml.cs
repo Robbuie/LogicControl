@@ -68,6 +68,7 @@ public partial class MainWindow : Window
             }
         }), Key.N, ModifierKeys.Control | ModifierKeys.Shift));
 
+        BindLogicKeys();
         InputBindings.Add(new KeyBinding(new RelayKey(MaximizeFocusedPane), Key.M, ModifierKeys.Control | ModifierKeys.Shift));
 
         DataContextChanged += OnDataContextChanged;
@@ -524,6 +525,7 @@ public partial class MainWindow : Window
             vm.Assistant.PropertyChanged += OnAssistantChanged;
             vm.PropertyChanged += OnMainChanged;
             vm.LineFocusRequested += OnLineFocusRequested;
+            vm.References.PropertyChanged += OnReferencesChanged;
             SizeNavigator(vm.ShowNavigator);
             SizeAssistant(vm.Assistant.IsOpen);
             ApplyMaximized(vm.MaximizedPane);
@@ -1254,17 +1256,6 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Double-clicking a rung on the Logic tab edits it - the draft opens on that rung.</summary>
-    private void OnLogicLineMouseDown(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ClickCount == 2 && sender is FrameworkElement { DataContext: LogicLineViewModel line } && ViewModel is { } vm
-            && vm.EditRungCommand.CanExecute(line))
-        {
-            vm.EditRungCommand.Execute(line);
-            e.Handled = true;
-        }
-    }
-
     private void OnFindingDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (sender is DataGrid { SelectedItem: FindingRowViewModel row } && ViewModel is { } vm)
@@ -1328,6 +1319,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void OnLineFocusRequested(object? sender, int index)
     {
+        _jumpedAt = Environment.TickCount64;
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
         {
             ItemsControl list = ViewModel?.LadderVisible == true ? LadderList : TextList;
@@ -1391,6 +1383,7 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        ViewModel?.KeepRungEdit();
         if (Develop is { } d && !ConfirmDiscard(d))
         {
             e.Cancel = true;
@@ -1440,7 +1433,16 @@ public partial class MainWindow : Window
             + "  Ctrl+F\tFilter every grid\n"
             + "  Esc\tClear the filter\n"
             + "  Ctrl+L\tLadder or neutral text\n"
-            + "  Double-click\tA rung to edit it, a finding or a tag use to go to it\n\n"
+            + "  Double-click\tA finding or a search result to go to it\n\n"
+            + "Logic\n"
+            + "  Click\tAn operand to cross-reference it, a JSR or Add-On title to open it\n"
+            + "  Ctrl+click, F12\tGo to the rung that writes it; again for the next\n"
+            + "  F3, Shift+F3\tNext, previous use\n"
+            + "  Ctrl+G\tGo to a rung, routine, Add-On or tag\n"
+            + "  Alt+Left, Alt+Right\tBack, forward (or the mouse's side buttons)\n"
+            + "  Double-click, F2\tEdit the rung in place\n"
+            + "  Ctrl+Enter, Esc\tKeep the rung you are editing, or leave it as it was\n"
+            + "  Right-click\tInsert, delete, XIC/XIO, hold false, copy and the rest\n\n"
             + "Layout\n"
             + "  Ctrl+Shift+N\tShow or hide the Controller Organizer\n\n"
             + "Claude\n"
