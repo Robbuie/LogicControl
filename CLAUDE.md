@@ -44,7 +44,8 @@ src/LogicControl.Core/        engine - MUST NOT reference any UI assembly
     Simulation/               the Logic tab's test mode: Simulator (scans, calls, scope), SimInstructions
                               (what each instruction does), SimMemory + ExportValues (tags and their
                               values from the export), SimRungState + SimPoint (what a view asks),
-                              PowerTrace + TraceWriters (why a bit is off or on, back to its causes)
+                              PowerTrace + TraceWriters (why a bit is off or on, back to its causes;
+                              StructuredLines reads structured text for it, which nothing runs)
     Authoring/                drafts, DraftChecker, L5xWriter (import files), ProjectMerger
                               (write into a whole-project copy), LogicTemplates, DeclarationText,
                               DraftsFromProject (project -> drafts, the "before" of a comparison)

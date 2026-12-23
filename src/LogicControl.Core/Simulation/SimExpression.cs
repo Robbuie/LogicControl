@@ -5,6 +5,9 @@ namespace LogicControl.Core.Simulation;
 /// <summary>Something an operand can be that has a value: a literal, a tag, or a CPT's or CMP's expression.</summary>
 internal abstract class SimExpression
 {
+    /// <summary>As it was written.</summary>
+    public string Text { get; internal set; } = string.Empty;
+
     public virtual NumberKind KindIn(SimMemory memory, SimFrame frame) => NumberKind.Int32;
 
     /// <summary>The value, worked out in <paramref name="kind"/>.</summary>
@@ -22,7 +25,7 @@ internal abstract class SimExpression
             throw new SimCannotException("an operand is missing.");
         }
 
-        return SimNumber.TryParse(text, out SimNumber number) ? new SimLiteral(number)
+        return SimNumber.TryParse(text, out SimNumber number) ? new SimLiteral(number) { Text = text.Trim() }
             : SimPath.Of(text) ?? new ExpressionReader(text).ReadAll();
     }
 }
@@ -128,7 +131,7 @@ internal sealed class SimPath : SimExpression
             }
         }
 
-        return new SimPath(t[start..i], name, steps);
+        return new SimPath(t[start..i], name, steps) { Text = t[start..i] };
     }
 
     private static SimExpression[]? Indexes(string t, ref int i)
@@ -250,6 +253,10 @@ internal sealed class SimPath : SimExpression
 /// <summary>An operator or function. Every operand is converted to one arithmetic before anything is worked out, as Logix does it.</summary>
 internal sealed class SimOperation(string name, params SimExpression[] operands) : SimExpression
 {
+    public string Name => name;
+
+    public IReadOnlyList<SimExpression> Operands => operands;
+
     private static readonly HashSet<string> AlwaysReal = new(StringComparer.OrdinalIgnoreCase)
     {
         "SIN", "COS", "TAN", "ASN", "ACS", "ATN", "LN", "LOG", "DEG", "RAD",
@@ -400,26 +407,36 @@ internal sealed class ExpressionReader(string text)
             return Unary();
         }
 
+        Skip();
+        int start = _at;
         SimExpression left = Read(level + 1);
         while (Take(Levels[level]) is { } op)
         {
-            left = new SimOperation(op == "&" ? "AND" : op, left, Read(level + 1));
+            SimExpression right = Read(level + 1);
+            left = new SimOperation(op == "&" ? "AND" : op, left, right) { Text = text[start.._at].Trim() };
         }
 
         return left;
     }
 
-    private SimExpression Unary() =>
-        Take(["-"]) is not null ? new SimOperation("-", Unary())
-        : Take(["NOT"]) is not null ? new SimOperation("NOT", Unary())
-        : Power();
+    private SimExpression Unary()
+    {
+        Skip();
+        int start = _at;
+        return Take(["-"]) is not null ? new SimOperation("-", Unary()) { Text = text[start.._at].Trim() }
+            : Take(["NOT"]) is not null ? new SimOperation("NOT", Unary()) { Text = text[start.._at].Trim() }
+            : Power();
+    }
 
     private SimExpression Power()
     {
+        Skip();
+        int start = _at;
         SimExpression left = Primary();
         while (Take(["**"]) is not null)
         {
             left = new SimOperation("**", left, Take(["-"]) is null ? Primary() : new SimOperation("-", Primary()));
+            left.Text = text[start.._at].Trim();
         }
 
         return left;
@@ -453,7 +470,7 @@ internal sealed class ExpressionReader(string text)
                 _at++;
             }
 
-            return SimNumber.TryParse(text[start.._at], out SimNumber number) ? new SimLiteral(number) : throw Unreadable();
+            return SimNumber.TryParse(text[start.._at], out SimNumber number) ? new SimLiteral(number) { Text = text[start.._at] } : throw Unreadable();
         }
 
         if (!RungParser.IsIdentStart(c))
@@ -484,7 +501,7 @@ internal sealed class ExpressionReader(string text)
             _at = open + 1;
             SimExpression inner = Read(0);
             Close();
-            return new SimOperation(word.ToUpperInvariant(), inner);
+            return new SimOperation(word.ToUpperInvariant(), inner) { Text = text[start.._at] };
         }
 
         return SimPath.Read(text, ref _at) ?? throw Unreadable();

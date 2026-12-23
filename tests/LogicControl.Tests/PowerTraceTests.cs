@@ -204,7 +204,7 @@ public class PowerTraceTests
     [Fact]
     public void WhatCannotBeFollowedIsSaid()
     {
-        RoutineInfo text = new() { Name = "Calc", Owner = "P", Language = RoutineLanguage.StructuredText, StructuredText = ["", "M := A;"] };
+        RoutineInfo text = Text("Calc", "", "M := A; %%");
         Simulator sim = Sim("A:BOOL M:BOOL N:BOOL K:BOOL X:BOOL Arr:BOOL[32] I:DINT", [], [text], "JSR(Calc,0);", "XIC(M)AFI()OTE(N);", "XIC(A)ONS(X)OTL(K);", "XIC(A)OTE(Arr[I]);");
         TraceStep line = Assert.Single(Why(sim, "M").Causes);
         Assert.Equal(("Line 1 of P/Calc", 1), (line.Text, line.Location));
@@ -216,6 +216,89 @@ public class PowerTraceTests
         Assert.Empty(Why(sim, "Arr[5]").Root.Children);
         Assert.Null(sim.Why(Ladder("Main"), "I"));
         Assert.Null(sim.Why(Ladder("Main"), "Nobody"));
+    }
+
+    private static RoutineInfo Text(string name, params string[] lines) => new() { Name = name, Owner = "P", Language = RoutineLanguage.StructuredText, StructuredText = lines };
+
+    private static Simulator Calc(string tags, params string[] lines) => Sim(tags, [], [Text("Calc", lines)], "JSR(Calc,0);");
+
+    [Fact]
+    public void AnAssignmentIsFollowedThroughItsExpression()
+    {
+        Simulator sim = Calc("A:BOOL B:BOOL C:BOOL N:DINT M:BOOL", "// M := C;", "M := (A OR (* C *) B)", "  AND NOT C", "  AND N > 5;");
+        On(sim, "C");
+        TraceResult r = Why(sim, "M");
+        Assert.Equal(["C is on", "N > 5 is not true", "A is off", "B is off"], Causes(r));
+        TraceStep line = Assert.Single(r.Root.Children);
+        Assert.Equal(("Line 1 of P/Calc", 1), (line.Text, line.Location));
+        Assert.All(r.Causes, c => Assert.Equal(1, c.Location));
+
+        On(sim, "B", "M");
+        Assert.True(sim.Point(Ladder("Main"), "C")!.TrySet("0"));
+        Assert.True(sim.Point(Ladder("Main"), "N")!.TrySet("6"));
+        Assert.Equal(["C is off", "N > 5 is true", "B is on"], Causes(Why(sim, "M")).Order().OrderBy(t => t[0] == 'B'));
+    }
+
+    [Fact]
+    public void AnIfAndACaseAreConditionsLikeARungs()
+    {
+        Simulator sim = Calc("Auto:BOOL Jam:BOOL Step:DINT Run:BOOL Out:BOOL Rest:BOOL",
+            "Run := 0;", "IF Jam THEN", "  Run := 0;", "ELSIF Auto = 1 THEN", "  Run := 1;", "END_IF;",
+            "CASE Step OF", "  1, 3..5: Out := 1;", "  7:", "    Out := 0;", "ELSE", "  Rest := 1;", "END_CASE;");
+        Assert.Equal(["Auto is off"], Causes(Why(sim, "Run")));
+        On(sim, "Auto");
+        Assert.Equal("Run is off", Causes(Why(sim, "Run")).DefaultIfEmpty("Run is off").First());
+        On(sim, "Run");
+        Assert.Equal(["Jam is off", "Auto is on"], Causes(Why(sim, "Run")));
+        Assert.Contains(Why(sim, "Run").Root.Children, s => s.Location == 4 && s.IsOn == true);
+
+        Assert.Equal(["Step = 1 is not true", "3 <= Step <= 5 is not true"], Causes(Why(sim, "Out")));
+        Assert.True(sim.Point(Ladder("Main"), "Step")!.TrySet("4"));
+        TraceResult rest = Why(sim, "Rest");
+        Assert.Contains(rest.Causes, c => c.Text.StartsWith("Step", StringComparison.Ordinal));
+        Assert.DoesNotContain("Step <> 1 is not true", Causes(rest));
+    }
+
+    [Fact]
+    public void ACallFromTextRunsWhenItsIfIsTrue()
+    {
+        Simulator sim = Sim("Go:BOOL A:BOOL M:BOOL", [], [Text("Calc", "IF Go THEN JSR(Seq); END_IF;"), Ladder("Seq", "XIC(A)OTE(M);")], "JSR(Calc,0);");
+        On(sim, "A");
+        Assert.Equal(["Go is off"], Causes(Why(sim, "M")));
+        On(sim, "Go");
+        Assert.Equal(["A is on"], Causes(Why(sim, "M")));
+    }
+
+    [Fact]
+    public void TextThatIsNotSoSimpleIsNamedNotGuessed()
+    {
+        Simulator sim = Calc("A:BOOL B:BOOL M:BOOL N:BOOL K:BOOL I:DINT W:DINT", "FOR I := 0 TO 3 DO M := A; END_FOR;", "IF A THEN RETURN; END_IF;", "N := B;", "K := FOO(A);", "W := I + 1;");
+        Assert.Contains("it is in a loop", Causes(Why(sim, "M")));
+        Assert.Equal(["B is off", "a RETURN before it may end the routine first"], Causes(Why(sim, "N")));
+        Assert.Contains("FOO(A) is not worked out", Causes(Why(sim, "K")));
+        Assert.Contains("one bit of that is not traced", Why(sim, "W.2").Summary, StringComparison.Ordinal);
+
+        // Half a routine could leave out the ELSE that matters.
+        Assert.Contains("could not be read", Why(Calc("A:BOOL M:BOOL", "IF A THEN M := 1;"), "M").Summary, StringComparison.Ordinal);
+        Assert.Contains("P/Calc names it", Why(Calc("A:BOOL M:BOOL", "IF A THEN SETD(M);"), "M").Summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ACopyIsFollowedToTheSameBitOfItsSource()
+    {
+        Simulator sim = Sim("Src:DINT[10] Dst:DINT[10] Ints:INT[8] T1:TIMER[4] T2:TIMER[4] Len:DINT M:BOOL Go:BOOL", "COP(Src[2],Dst[1],3);", "COP(T1,T2[1],2);", "COP(Ints[1],Dst[8],2);",
+            "XIC(Go)COP(Src,Dst[7],1);", "FLL(0,Dst[5],1);", "COP(Src,Dst[6],Len);");
+        Assert.Equal(["Src[4].5 is off"], Causes(Why(sim, "Dst[3].5")));
+        Assert.Empty(Why(sim, "Dst[4].5").Root.Children);
+        Assert.Equal(["Rung 1 of P/Main"], Why(sim, "T2[2].DN").Root.Children.Select(c => c.Text));
+        Assert.Contains(Why(sim, "T2[2].DN").Root.All, s => s.Text == "T1[1].DN is off");
+        Assert.Equal(["Ints[4].1 is off"], Causes(Why(sim, "Dst[9].17")).Where(c => c.StartsWith("Ints", StringComparison.Ordinal)));
+        Assert.Contains("its rung is off now", Why(sim, "Dst[7].0").Root.Children[0].Detail, StringComparison.Ordinal);
+        Assert.StartsWith("FLL fills it with 0", Why(sim, "Dst[5].0").Causes[0].Detail, StringComparison.Ordinal);
+        Assert.Contains("stops short", Why(sim, "Dst[6].0").Root.Children[0].Detail, StringComparison.Ordinal);
+
+        // A structure over a number depends on how the controller packs it.
+        Assert.Contains("laid out differently", Why(Sim("T:TIMER D:DINT[3]", "COP(D,T,1);"), "T.DN").Summary, StringComparison.Ordinal);
     }
 
     [Fact]

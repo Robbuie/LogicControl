@@ -261,7 +261,7 @@ public sealed class TraceRowViewModel : ObservableObject
     /// <summary>Where it is, for a line whose own words do not say so.</summary>
     public string Where => Step.Routine is not { } r || Step.Location < 0 ? Instance
         : Step.Kind == TraceKind.Rung ? Instance
-        : $"{r.QualifiedName}, rung {(Step.Location < r.Rungs.Count ? r.Rungs[Step.Location].Number : Step.Location).ToString(CultureInfo.InvariantCulture)}{(Instance.Length > 0 ? "   " + Instance : string.Empty)}";
+        : $"{r.QualifiedName}, {(r.Language == RoutineLanguage.StructuredText ? "line" : "rung")} {(Step.Location < r.Rungs.Count ? r.Rungs[Step.Location].Number : Step.Location).ToString(CultureInfo.InvariantCulture)}{(Instance.Length > 0 ? "   " + Instance : string.Empty)}";
 
     private string Instance => Step.Instance is { } i ? $"in {i}" : string.Empty;
 

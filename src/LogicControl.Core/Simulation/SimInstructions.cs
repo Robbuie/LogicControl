@@ -490,7 +490,7 @@ internal sealed class SimInstructions(SimMemory memory, Simulator simulator)
     // ------------------------------------------------------------------ files
 
     /// <summary>The values from a place on: the rest of its array, or itself.</summary>
-    private static IEnumerable<SimValue> From(SimPlace at) =>
+    internal static IEnumerable<SimValue> From(SimPlace at) =>
         at.Bit >= 0 ? throw new SimCannotException("a bit cannot be copied as a file.")
         : at.Node is SimArray whole ? whole.Items
         : at.In is { } array ? array.Items.Skip(at.At)
@@ -573,7 +573,8 @@ internal sealed class SimInstructions(SimMemory memory, Simulator simulator)
         }
     }
 
-    private static int BytesIn(SimValue v) => v is SimAtom { Type: not (AtomType.Bool or AtomType.Loose) } a
+    /// <summary>The bytes a number takes in a copy; 0 for what does not lie there by itself.</summary>
+    internal static int BytesIn(SimValue v) => v is SimAtom { Type: not (AtomType.Bool or AtomType.Loose) } a
         ? a.Type switch { AtomType.Real => 4, AtomType.Lreal => 8, _ => a.Width / 8 } : 0;
 
     private static byte[] Bytes(SimAtom a) => a.Type switch

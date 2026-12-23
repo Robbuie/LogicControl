@@ -207,4 +207,29 @@ public class AnalysisTests
         Assert.Equal(name, target.Name);
         Assert.Equal(address, target.Address);
     }
+
+    [Theory]
+    [InlineData("IF A THEN M := 1; END_IF;", "M", "A")]
+    [InlineData("IF A THEN M := B; ELSE N := A; END_IF;", "M,N", "A,B,A")]
+    [InlineData("M := 0; Arr[I].0 := A;", "M,Arr", "I,A")]
+    [InlineData("M[:=]A; N [:=] B;", "M,N", "A,B")]
+    [InlineData("FOR I:=0 TO J DO Arr[I]:=A; END_FOR;", "I,Arr", "J,I,A")]
+    [InlineData("1: M := A >= B; // N := 1;", "M", "A,B")]
+    [InlineData("M := A", "M", "A")]
+    [InlineData("  AND B;", "", "B")]
+    public void ALineOfTextSaysWhatItWritesAndWhatItReads(string line, string written, string read)
+    {
+        var project = new PlcProject
+        {
+            SourcePath = "test",
+            Controller = new ControllerInfo { Name = "C" },
+            Tags = [.. new[] { "A", "B", "M", "N", "I", "J", "Arr" }.Select(n => new TagInfo { Name = n, DataType = "DINT" })],
+            Programs = [new ProgramInfo { Name = "P", Routines = [new RoutineInfo { Name = "R", Owner = "P", Language = RoutineLanguage.StructuredText, StructuredText = [line] }] }],
+        };
+        CrossReference x = CrossReference.Build(project);
+        string Named(TagAccess access) => string.Join(',', x.Uses.SelectMany(u => u.Value.Where(v => v.Access == access).Select(_ => u.Key)).Order());
+        Assert.Equal(string.Join(',', written.Split(',').Order()), Named(TagAccess.Write));
+        Assert.Equal(string.Join(',', read.Split(',').Order()), Named(TagAccess.Read));
+        Assert.Empty(x.Unresolved);
+    }
 }

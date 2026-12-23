@@ -229,21 +229,15 @@ public sealed partial class CrossReference
                 RecordMessageData(scopes, messages, routine, lineNumber, instruction, isStructuredText: true);
             }
 
-            int assign = line.IndexOf(":=", StringComparison.Ordinal);
-            string left = assign >= 0 ? line[..assign] : string.Empty;
-            string right = assign >= 0 ? line[(assign + 2)..] : line;
-
-            foreach (string name in TagReference.BaseNames(left).Take(1))
+            // A line can hold a whole IF, or several statements: what stands right before a := is
+            // written, and everything else - a condition, an index, the right-hand side - is read.
+            string plain = line.Replace("[:=]", " := ", StringComparison.Ordinal);
+            foreach (TagSpan name in TagReference.FullNames(plain))
             {
-                Record(scopes, routine.Owner, routine.OwnerIsAoi, name,
-                    new TagUse(routine.QualifiedName, lineNumber, ":=", left.Trim(), TagAccess.Write, IsStructuredText: true));
-            }
-
-            // Anything else on the left (an index) and everything on the right is read.
-            foreach (string name in TagReference.BaseNames(left).Skip(1).Concat(TagReference.BaseNames(right)))
-            {
-                Record(scopes, routine.Owner, routine.OwnerIsAoi, name,
-                    new TagUse(routine.QualifiedName, lineNumber, "ST", line.Trim(), TagAccess.Read, IsStructuredText: true));
+                bool written = plain.AsSpan(name.Start + name.Length).TrimStart().StartsWith(":=", StringComparison.Ordinal);
+                Record(scopes, routine.Owner, routine.OwnerIsAoi, name.BaseName, written
+                    ? new TagUse(routine.QualifiedName, lineNumber, ":=", name.Path, TagAccess.Write, IsStructuredText: true)
+                    : new TagUse(routine.QualifiedName, lineNumber, "ST", line.Trim(), TagAccess.Read, IsStructuredText: true));
             }
         }
     }

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.15.0 - tracing through structured text and copies
+
+- The cross-reference reads structured text with several statements on a line. In
+  `IF A THEN M := 1; END_IF;` it is M that is written and A that is read, in the list of uses, in Go to
+  where it is written and in the findings.
+- **Why is this off?** now goes through structured text and block copies.
+  - An assignment is followed through its expression, and through the IFs and CASEs around it: the
+    parts that are in the way, as on a rung. Calls in text count too - JSR, Add-Ons, copies, timers.
+  - COP, CPS and FLL lead to the same bit of what was copied, through structures, arrays and numbers
+    of another size.
+  - Named and not guessed at: assignments in a loop or after a RETURN, text it cannot read, and copies
+    between types that are laid out differently.
+
 ## 0.14.0 - why is this off?
 
 - **Why is this off?** Right-click a contact or coil on the Logic tab, or click one and press

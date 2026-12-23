@@ -8,10 +8,14 @@ namespace LogicControl.Core.Simulation;
 internal sealed record TracePlace(RoutineInfo Routine, SimFrame Frame, TraceWriter? Call);
 
 /// <summary>An instruction, or a line of structured text, that writes something.</summary>
-/// <param name="Operand">Which operand is written; -1 for a line of text.</param>
+/// <param name="Rung">The row of the rung, or the line of text.</param>
+/// <param name="Operand">Which operand is written; -1 when all that is known is that it writes.</param>
 internal sealed record TraceWriter(TracePlace At, int Rung, Instruction Source, int Operand, string Written)
 {
-    public bool IsText => Operand < 0;
+    /// <summary>For structured text: when the line runs.</summary>
+    public StructuredLine? Line { get; init; }
+
+    public bool IsOpaque => Operand < 0;
 }
 
 /// <summary>
@@ -23,6 +27,7 @@ internal sealed class TraceWriters
     private readonly Simulator _simulator;
     private readonly PlcProject _project;
     private readonly Dictionary<RoutineInfo, LadderRung[]> _rungs = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<RoutineInfo, IReadOnlyList<StructuredLine>?> _lines = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<SimStruct, Index> _inside = new(ReferenceEqualityComparer.Instance);
     private readonly Lazy<CrossReference> _xref;
     private readonly Index _programs;
@@ -56,13 +61,28 @@ internal sealed class TraceWriters
         return rungs;
     }
 
+    /// <summary>What a routine of structured text does, or null when it could not be read.</summary>
+    private IReadOnlyList<StructuredLine>? LinesOf(RoutineInfo routine)
+    {
+        if (!_lines.TryGetValue(routine, out IReadOnlyList<StructuredLine>? lines))
+        {
+            _lines[routine] = lines = StructuredLines.Read(routine.StructuredText);
+        }
+
+        return lines;
+    }
+
+    /// <summary>A routine of structured text that names a tag and could not be read, or null.</summary>
+    public RoutineInfo? UnreadNaming(string name) => _lines.Where(l => l.Value is null).Select(l => l.Key)
+        .FirstOrDefault(r => r.StructuredText.Any(t => TagReference.BaseNames(t).Contains(name, StringComparer.OrdinalIgnoreCase)));
+
     /// <summary>The JSRs to a routine.</summary>
     public IEnumerable<TraceWriter> CallersOf(RoutineInfo routine) => _programs.Calls.Where(c =>
         Same(c.Source.Mnemonic, "JSR") && Same(c.At.Routine.Owner, routine.Owner) && c.Source.Operands.Count > 0 && Same(c.Source.Operands[0], routine.Name));
 
-    /// <summary>A line of structured text calls it, which is as much as can be told.</summary>
-    public bool IsCalledFromText(RoutineInfo routine) => _xref.Value.Instructions.Any(s =>
-        s.Routine.Language == RoutineLanguage.StructuredText && Same(s.Instruction.Mnemonic, "JSR") && Same(s.Routine.Owner, routine.Owner)
+    /// <summary>Structured text that could not be read calls it, so whether it runs cannot be told.</summary>
+    public bool IsCalledFromUnread(RoutineInfo routine) => _xref.Value.Instructions.Any(s =>
+        s.Routine.Language == RoutineLanguage.StructuredText && LinesOf(s.Routine) is null && Same(s.Instruction.Mnemonic, "JSR") && Same(s.Routine.Owner, routine.Owner)
         && s.Instruction.Operands.Count > 0 && Same(s.Instruction.Operands[0], routine.Name));
 
     /// <summary>
@@ -115,7 +135,7 @@ internal sealed class TraceWriters
         }
     }
 
-    public AoiInfo? AoiOf(TraceWriter w) => w.IsText || InstructionCatalog.IsKnown(w.Source.Mnemonic) ? null : _simulator.AddOn(w.Source.Mnemonic);
+    public AoiInfo? AoiOf(TraceWriter w) => w.IsOpaque || InstructionCatalog.IsKnown(w.Source.Mnemonic) ? null : _simulator.AddOn(w.Source.Mnemonic);
 
     /// <summary>The input parameter of a call that is this value, with what the call gives it, or null.</summary>
     public (TagInfo Parameter, string Given)? ParameterOf(TraceWriter call, AoiInfo aoi, SimPlace value)
@@ -145,7 +165,7 @@ internal sealed class TraceWriters
     /// <summary>The logic of an Add-On as one call runs it, or null when it cannot be read.</summary>
     public TracePlace? Inside(TraceWriter call, AoiInfo aoi)
     {
-        if (aoi.IsProtected || LogicReferences.LogicOf(aoi) is not { IsProtected: false, Language: RoutineLanguage.Ladder } logic
+        if (aoi.IsProtected || LogicReferences.LogicOf(aoi) is not { IsProtected: false, Language: RoutineLanguage.Ladder or RoutineLanguage.StructuredText } logic
             || call.Source.Operands.Count != aoi.CallParameters.Count + 1
             || _simulator.Find(call.At.Frame, call.Source.Operands[0]) is not { Node: SimStruct data } || !Same(data.TypeName, aoi.Name))
         {
@@ -213,30 +233,45 @@ internal sealed class TraceWriters
     private Index Read(List<TracePlace> places)
     {
         var index = new Index();
-        var text = new Dictionary<string, TracePlace>(StringComparer.OrdinalIgnoreCase);
+        var named = new Dictionary<string, TracePlace>(StringComparer.OrdinalIgnoreCase);
         foreach (TracePlace at in places.Where(p => !p.Routine.IsProtected))
         {
-            text.TryAdd(at.Routine.QualifiedName, at);
+            named.TryAdd(at.Routine.QualifiedName, at);
+            if (at.Routine.Language == RoutineLanguage.StructuredText)
+            {
+                foreach (StructuredLine line in LinesOf(at.Routine) ?? [])
+                {
+                    Read(index, at, line.Line, line.Does, line);
+                }
+
+                if (LinesOf(at.Routine) is null)
+                {
+                    foreach ((int line, string written) in StructuredLines.Assigned(at.Routine.StructuredText))
+                    {
+                        Put(index, new TraceWriter(at, line, new Instruction(":=", [written], line), -1, written));
+                    }
+                }
+            }
+
             LadderRung[] rungs = at.Routine.Language == RoutineLanguage.Ladder ? RungsOf(at.Routine) : [];
             for (int n = 0; n < rungs.Length; n++)
             {
                 foreach (Instruction i in rungs[n].IsValid ? rungs[n].Instructions : [])
                 {
-                    Read(index, at, n, i);
+                    Read(index, at, n, i, null);
                 }
             }
         }
 
-        // What a line of text or a message writes is worked out by the cross-reference already.
-        if (places.Exists(p => p.Routine.Language == RoutineLanguage.StructuredText) || _project.AllTags.Any(t => t.IsMessage))
+        // What a message writes is worked out by the cross-reference.
+        if (_project.AllTags.Any(t => t.IsMessage))
         {
             foreach (TagUse use in _xref.Value.Uses.Values.SelectMany(u => u).Where(u => u.Access == TagAccess.Write))
             {
-                bool message = use.Instruction.StartsWith("MSG ", StringComparison.OrdinalIgnoreCase);
-                if ((use.IsStructuredText || message) && text.TryGetValue(use.Routine, out TracePlace? at))
+                if (use.Instruction.StartsWith("MSG ", StringComparison.OrdinalIgnoreCase) && named.TryGetValue(use.Routine, out TracePlace? at))
                 {
                     int row = use.IsStructuredText ? use.Location : at.Routine.Rungs.ToList().FindIndex(r => r.Number == use.Location);
-                    Put(index, new TraceWriter(at, row, new Instruction(message ? "MSG" : ":=", [use.Operand], -1), -1, use.Operand));
+                    Put(index, new TraceWriter(at, row, new Instruction("MSG", [use.Operand], -1), -1, use.Operand));
                 }
             }
         }
@@ -244,21 +279,22 @@ internal sealed class TraceWriters
         return index;
     }
 
-    private void Read(Index index, TracePlace at, int rung, Instruction i)
+    private void Read(Index index, TracePlace at, int rung, Instruction i, StructuredLine? line)
     {
         AoiInfo? aoi = InstructionCatalog.IsKnown(i.Mnemonic) ? null : _simulator.AddOn(i.Mnemonic);
         if (aoi is not null || Same(i.Mnemonic, "JSR"))
         {
-            index.Calls.Add(new TraceWriter(at, rung, i, 0, i.Operands.FirstOrDefault() ?? string.Empty));
+            index.Calls.Add(new TraceWriter(at, rung, i, 0, i.Operands.FirstOrDefault() ?? string.Empty) { Line = line });
         }
 
         for (int o = 0; o < i.Operands.Count; o++)
         {
-            bool writes = aoi is null ? InstructionCatalog.RoleOf(i, o) == OperandRole.Write
+            bool writes = i.Mnemonic == ":=" ? o == 0
+                : aoi is null ? InstructionCatalog.RoleOf(i, o) == OperandRole.Write
                 : o == 0 || (o <= aoi.CallParameters.Count && (SimMemory.IsInOut(aoi.CallParameters[o - 1]) || Same(aoi.CallParameters[o - 1].Usage, "Output")));
             if (writes)
             {
-                Put(index, new TraceWriter(at, rung, i, o, i.Operands[o]));
+                Put(index, new TraceWriter(at, rung, i, o, i.Operands[o]) { Line = line });
             }
         }
     }
@@ -298,7 +334,13 @@ internal sealed class TraceWriters
                 : place.Node.Atoms;
         }
 
-        if (place.Node is SimStruct s && w is { IsText: false, Operand: >= 0 } && InstructionCatalog.IsKnown(name))
+        if (name is "TONR" or "TOFR" or "RTOR")
+        {
+            // Its enable, preset and reset are what the lines around it write.
+            return new[] { "ACC", "EN", "TT", "DN" }.Select(m => _simulator.Find(w.At.Frame, $"{w.Written}.{m}")).OfType<SimPlace>().SelectMany(p => p.Node.Atoms);
+        }
+
+        if (place.Node is SimStruct s && w is { IsOpaque: false, Operand: >= 0 } && InstructionCatalog.IsKnown(name))
         {
             // A preset or a length is a setting: nobody looks for a timer's own instruction behind it.
             return s.Items.Where((_, i) => s.Layout.Members[i] is not ("PRE" or "LEN")).SelectMany(x => x.Atoms);
@@ -306,6 +348,143 @@ internal sealed class TraceWriters
 
         return place.Node.Atoms;
     }
+
+    /// <summary>
+    /// The bit a copy or a fill takes this one from. <c>Reached</c> is false when its length stops short of it now.
+    /// No place when what it is copied from cannot be told, which is when the two are laid out differently.
+    /// </summary>
+    public (bool Reached, string Name, SimPlace? Place) CopiedFrom(TraceWriter w, SimPlace value)
+    {
+        IReadOnlyList<string> o = w.Source.Operands;
+        if (o.Count < 3 || _simulator.Find(w.At.Frame, o[1]) is not { Bit: < 0 } dest)
+        {
+            return (true, string.Empty, null);
+        }
+
+        bool fill = Same(w.Source.Mnemonic, "FLL");
+        long length = SimNumber.TryParse(o[2], out SimNumber n) ? n.AsInteger
+            : _simulator.Find(w.At.Frame, o[2]) is { Node: SimAtom } held ? held.Read().AsInteger : int.MaxValue;
+        int element = 0;
+        SimValue? to = null;
+        foreach (SimValue v in SimInstructions.From(dest))
+        {
+            if (v.Atoms.Contains(value.Atom, ReferenceEqualityComparer.Instance))
+            {
+                to = v;
+                break;
+            }
+
+            element++;
+        }
+
+        if (to is null)
+        {
+            return (true, string.Empty, null);
+        }
+
+        if (element >= length)
+        {
+            return (false, string.Empty, null);
+        }
+
+        if (_simulator.Find(w.At.Frame, o[0]) is not { Bit: < 0 } start)
+        {
+            return (true, string.Empty, null);
+        }
+
+        List<SimValue> from = [.. SimInstructions.From(start)];
+        if (from.Count == 0)
+        {
+            return (true, string.Empty, null);
+        }
+
+        if (from[0].SameShape(to))
+        {
+            int at = fill ? 0 : element;
+            return at < from.Count && Alike(to, from[at], value.Atom, string.Empty) is { } found
+                ? (true, Element(o[0], start, at) + found.Path + (value.Bit >= 0 ? "." + Text(value.Bit) : string.Empty), new SimPlace(found.Atom, value.Bit))
+                : (true, string.Empty, null);
+        }
+
+        // Numbers of another size: the bytes go over in order, the low one first.
+        int wide = SimInstructions.BytesIn(to), narrow = SimInstructions.BytesIn(from[0]);
+        if (!fill && value.Bit >= 0 && wide > 0 && narrow > 0 && !from[0].Atoms.First().IsReal)
+        {
+            long bit = ((long)element * wide * 8) + value.Bit;
+            int at = (int)Math.Min(bit / (narrow * 8), int.MaxValue);
+            if (at < from.Count)
+            {
+                int b = (int)(bit % (narrow * 8));
+                return (true, $"{Element(o[0], start, at)}.{Text(b)}", new SimPlace(from[at], b));
+            }
+        }
+
+        return (true, string.Empty, null);
+    }
+
+    /// <summary>The same piece of another value of the same type, and how it is named.</summary>
+    private static (SimAtom Atom, string Path)? Alike(SimValue a, SimValue b, SimAtom sought, string path)
+    {
+        if (ReferenceEquals(a, sought))
+        {
+            return b is SimAtom same ? (same, path) : null;
+        }
+
+        IEnumerable<(SimValue A, SimValue B, string Step)> parts = (a, b) switch
+        {
+            (SimStruct x, SimStruct y) when x.Items.Count == y.Items.Count => x.Items.Select((v, i) => (v, y.Items[i], "." + x.Layout.Members[i])),
+            (SimArray x, SimArray y) when x.Items.Count == y.Items.Count => x.Items.Select((v, i) => (v, y.Items[i], IndexOf(x, i))),
+            _ => [],
+        };
+        foreach ((SimValue x, SimValue y, string step) in parts)
+        {
+            if (x.Atoms.Contains(sought, ReferenceEqualityComparer.Instance))
+            {
+                return Alike(x, y, sought, path + step);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The element <paramref name="by"/> on from where an operand starts, by its own index.</summary>
+    private static string Element(string operand, SimPlace start, int by)
+    {
+        string name = operand.Trim();
+        return start.Node is SimArray whole ? name + IndexOf(whole, by)
+            : start.In is { } array && name.EndsWith(']') ? name[..Opening(name)] + IndexOf(array, start.At + by)
+            : name;
+    }
+
+    /// <summary>Where the last index of a name begins; an index can have one of its own in it.</summary>
+    private static int Opening(string name)
+    {
+        int depth = 0;
+        for (int i = name.Length - 1; i >= 0; i--)
+        {
+            depth += name[i] == ']' ? 1 : name[i] == '[' ? -1 : 0;
+            if (depth == 0)
+            {
+                return i;
+            }
+        }
+
+        return name.Length;
+    }
+
+    private static string IndexOf(SimArray array, int flat)
+    {
+        var index = new string[array.Dimensions.Count];
+        for (int d = index.Length - 1; d >= 0; d--)
+        {
+            index[d] = Text(flat % array.Dimensions[d]);
+            flat /= array.Dimensions[d];
+        }
+
+        return $"[{string.Join(',', index)}]";
+    }
+
+    private static string Text(int n) => n.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private bool Touches(TraceWriter w, SimPlace value) =>
         value.Bit < 0 || _simulator.Find(w.At.Frame, w.Written) is not { Bit: >= 0 } to || to.Bit == value.Bit || !ReferenceEquals(to.Atom, value.Atom);

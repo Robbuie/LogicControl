@@ -169,6 +169,11 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
 
         TagInfo? tag = at.Frame.Instance is not null ? null
             : project.AllTags.Where(t => Same(t.Name, bare) && (t.Scope is null || Same(t.Scope, at.Frame.Program))).OrderBy(t => t.Scope is null).FirstOrDefault();
+        if (_writers.UnreadNaming(bare) is { } unread)
+        {
+            return $"{unread.QualifiedName} names it, and that text could not be read well enough to say whether it writes it";
+        }
+
         if (tag is null && (value.Node is SimLoose || bare.Contains(':', StringComparison.Ordinal)))
         {
             return "from a module: no logic writes it";
@@ -188,9 +193,9 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
     private (TraceStep Step, bool Decides) Writer(Walk walk, TraceWriter w, SimPlace value, bool on)
     {
         string name = w.Source.Mnemonic.ToUpperInvariant();
-        if (w.IsText)
+        if (w.IsOpaque)
         {
-            TraceStep line = Rung(walk, w, null, name == "MSG" ? $"a message fills {w.Written} when it completes" : "structured text writes it, which is not traced");
+            TraceStep line = Rung(walk, w, null, name == "MSG" ? $"a message fills {w.Written} when it completes" : "structured text writes it, and it could not be read well enough to trace");
             line.IsCause = true;
             return (line, true);
         }
@@ -202,9 +207,12 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
             return (idle, false);
         }
 
-        LadderRung rung = _writers.RungsOf(w.At.Routine)[w.Rung];
-        Condition condition = RungConditions.For(rung, w.Source) ?? Condition.Always;
-        bool? power = Untraced(rung, w).Any() && Holds(w, condition) != false ? null : Holds(w, condition);
+        if (name == ":=")
+        {
+            return Assignment(walk, w, value, on);
+        }
+
+        bool? power = PowerAt(w);
 
         TraceStep step;
         switch (name)
@@ -213,7 +221,7 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
                 step = Rung(walk, w, power, power is { } p && p != on
                     ? $"OTE; its rung is {OnOff(p)} now, so the next scan turns it {OnOff(p)} unless something else holds it"
                     : "OTE, so it follows its rung");
-                AddConditions(walk, step, w, rung, condition, power);
+                AddConditions(walk, step, w, power);
                 return (step, true);
 
             case "OTL" or "OTU":
@@ -226,7 +234,7 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
                 // What did it is worth following, and so is what is missing for it to change. An old latch is neither.
                 if (acts || on != sets)
                 {
-                    AddConditions(walk, step, w, rung, condition, power);
+                    AddConditions(walk, step, w, power);
                 }
 
                 return (step, acts && on == sets);
@@ -246,7 +254,7 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
                 }
                 else
                 {
-                    AddConditions(walk, step, w, rung, condition, power);
+                    AddConditions(walk, step, w, power);
                 }
 
                 return (step, true);
@@ -255,7 +263,7 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
                 step = Rung(walk, w, power, power == true ? "RES: held reset now" : "RES: resets it when its rung is on");
                 if (power == true)
                 {
-                    AddConditions(walk, step, w, rung, condition, power);
+                    AddConditions(walk, step, w, power);
                 }
 
                 return (step, power == true && !on);
@@ -264,8 +272,29 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
                 step = Rung(walk, w, power, name == "ONS" ? "ONS keeps the rung's last state in it"
                     : w.Operand == 0 ? $"{name} keeps the rung's last state in it"
                     : $"{name}: on for one scan, when its rung turns {(name == "OSR" ? "on" : "off")}");
-                AddConditions(walk, step, w, rung, condition, power);
+                AddConditions(walk, step, w, power);
                 return (step, true);
+
+            case "TONR" or "TOFR" or "RTOR":
+                step = Rung(walk, w, power, $"{name}: at {Value(w.At, w.Written + ".ACC") ?? "?"} of {Value(w.At, w.Written + ".PRE") ?? "?"} ms, by its TimerEnable");
+                if (power == false)
+                {
+                    AddConditions(walk, step, w, power);
+                }
+                else if (simulator.Find(w.At.Frame, w.Written + ".TimerEnable") is { } enable && IsBit(enable))
+                {
+                    step.Add(Bit(walk, w.Written + ".TimerEnable", enable, w.At, w.Rung, string.Empty));
+                    step.IsCause = enable.IsOn == (name != "TOFR") && on != (name != "TOFR");
+                }
+                else
+                {
+                    step.IsCause = true;
+                }
+
+                return (step, power != false);
+
+            case "COP" or "CPS" or "FLL":
+                return Copy(walk, w, value, power);
 
             default:
                 break;
@@ -273,10 +302,10 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
 
         if (_writers.AoiOf(w) is { } aoi)
         {
-            return (Call(walk, w, aoi, value, power, rung, condition), true);
+            return (Call(walk, w, aoi, value, power), true);
         }
 
-        step = Rung(walk, w, power, power == false ? $"{name} writes it, but its rung is off now" : $"{name} writes it");
+        step = Rung(walk, w, power, power == false ? $"{name} writes it, but {NotNow(w)}" : $"{name} writes it");
         if (power == false)
         {
             return (step, false);
@@ -296,7 +325,105 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
         return (step, true);
     }
 
-    private TraceStep Call(Walk walk, TraceWriter w, AoiInfo aoi, SimPlace value, bool? power, LadderRung rung, Condition condition)
+    private (TraceStep Step, bool Decides) Copy(Walk walk, TraceWriter w, SimPlace value, bool? power)
+    {
+        string name = w.Source.Mnemonic.ToUpperInvariant();
+        string does = name == "FLL" ? $"FLL fills it with {w.Source.Operands[0]}" : $"{name} copies {w.Source.Operands[0]} here";
+        (bool reached, string source, SimPlace? from) = _writers.CopiedFrom(w, value);
+        if (power == false || !reached)
+        {
+            return (Rung(walk, w, power, $"{does}, but {(reached ? NotNow(w) : $"its length, {w.Source.Operands[2]}, stops short of this now")}"), false);
+        }
+
+        TraceStep step = Rung(walk, w, power, does);
+        if (from is { } place && IsBit(place))
+        {
+            step.Add(Bit(walk, source, place, w.At, w.Rung, "copied from here"));
+        }
+        else
+        {
+            step.Detail += name == "FLL" ? string.Empty : "; the two are laid out differently, so which bit it comes from is not traced";
+            step.IsCause = true;
+        }
+
+        return (step, true);
+    }
+
+    /// <summary>A line of structured text: what it gives the bit, and whether it runs.</summary>
+    private (TraceStep Step, bool Decides) Assignment(Walk walk, TraceWriter w, SimPlace value, bool on)
+    {
+        string given = w.Source.Operands[1];
+        string says = $"{w.Written} := {(given.Length > 80 ? given[..80] + "..." : given)}";
+        bool? power = PowerAt(w);
+        bool always = ConditionOf(w).IsAlways;
+        TraceStep step;
+        if (value.Bit >= 0 && simulator.Find(w.At.Frame, w.Written) is { Bit: < 0 })
+        {
+            // A whole word: only a plain copy says which bit this one was.
+            if (power == false)
+            {
+                return (Rung(walk, w, power, $"{says}, but {NotNow(w)}"), false);
+            }
+
+            step = Rung(walk, w, power, says);
+            if (simulator.Find(w.At.Frame, given) is { Bit: < 0, Node: SimAtom or SimLoose } word && !word.Atom.IsReal && value.Bit < word.Atom.Width)
+            {
+                step.Add(Bit(walk, $"{given}.{Text(value.Bit)}", word with { Bit = value.Bit }, w.At, w.Rung, "copied from here"));
+            }
+            else
+            {
+                step.Detail += "; one bit of that is not traced";
+                step.IsCause = true;
+            }
+
+            return (step, true);
+        }
+
+        if (SimNumber.TryParse(given, out SimNumber number))
+        {
+            bool sets = !number.IsZero;
+            bool acts = power == true;
+            step = Rung(walk, w, power, acts ? on == sets ? $"{says}, now" : $"{says}, now, but it is {OnOff(on)}: {Mismatch()}"
+                : on == sets ? $"{says}; not now, but it may have before" : $"{says} when it runs");
+            if (!always && (power is null || acts == (on == sets)))
+            {
+                AddConditions(walk, step, w, power);
+            }
+
+            if (always && acts && on && sets)
+            {
+                step.IsCause = true;
+                return (step, true);
+            }
+
+            // A line that sets it off every scan, for a later one to set on, is not what anybody is after.
+            return (step, acts && on == sets && !always);
+        }
+
+        if (power == false)
+        {
+            step = Rung(walk, w, power, $"{says}, but {NotNow(w)}");
+            AddConditions(walk, step, w, power);
+            return (step, false);
+        }
+
+        Condition test = StructuredLines.Of(given, true);
+        bool? result = Holds(w, test);
+        step = Rung(walk, w, result, result is { } r && r != on ? $"{says}, which is {OnOff(r)} now: {Mismatch()}" : says);
+        step.Add(Matter(walk, w, test, result));
+        if (w.Line?.Unclear is { } unclear)
+        {
+            step.Add(Note(walk, unclear, cause: true));
+        }
+
+        return (step, true);
+    }
+
+    private string Mismatch() => simulator.Scans > 0 ? "a test does not run structured text" : "another line or the next scan decides it";
+
+    private static string NotNow(TraceWriter w) => w.Line is null ? "its rung is off now" : "it does not run now";
+
+    private TraceStep Call(Walk walk, TraceWriter w, AoiInfo aoi, SimPlace value, bool? power)
     {
         TraceStep step;
         if (_writers.Inside(w, aoi) is not { } inside)
@@ -307,10 +434,10 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
         else if (w.Operand > 0)
         {
             TagInfo output = aoi.CallParameters[w.Operand - 1];
-            step = Rung(walk, w, power, power == false ? $"an output of {aoi.Name}, which its rung does not run now" : $"an output of {aoi.Name}");
+            step = Rung(walk, w, power, power == false ? $"an output of {aoi.Name}, but {NotNow(w)}" : $"an output of {aoi.Name}");
             if (power == false)
             {
-                AddConditions(walk, step, w, rung, condition, power);
+                AddConditions(walk, step, w, power);
             }
             else if (simulator.Find(inside.Frame, output.Name) is { } own && IsBit(own))
             {
@@ -336,7 +463,7 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
         else
         {
             step = Rung(walk, w, power, $"{aoi.Name} follows its rung with it");
-            AddConditions(walk, step, w, rung, condition, power);
+            AddConditions(walk, step, w, power);
         }
 
         return step;
@@ -363,7 +490,7 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
         return new TraceStep
         {
             Kind = TraceKind.Rung, Text = $"{(w.At.Routine.Language == RoutineLanguage.StructuredText ? "Line" : "Rung")} {Text(Number(w))} of {w.At.Routine.QualifiedName}",
-            Detail = detail, Operand = w.IsText ? null : w.Written, IsOn = power, Routine = w.At.Routine, Location = w.Rung, Instance = InstanceOf(w.At),
+            Detail = detail, Operand = w.IsOpaque ? null : w.Written, IsOn = power, Routine = w.At.Routine, Location = w.Rung, Instance = InstanceOf(w.At),
         };
     }
 
@@ -389,7 +516,7 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
         {
             runs = true;
         }
-        else if (_writers.IsCalledFromText(at.Routine))
+        else if (_writers.IsCalledFromUnread(at.Routine))
         {
             runs = null;
         }
@@ -406,7 +533,12 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
         return walk.Runs[key] = runs;
     }
 
-    private bool? PowerAt(TraceWriter w) => Holds(w, RungConditions.For(_writers.RungsOf(w.At.Routine)[w.Rung], w.Source) ?? Condition.Always);
+    private bool? PowerAt(TraceWriter w) => Holds(w, ConditionOf(w)) switch
+    {
+        false => false,
+        true when w.Line?.Unclear is null && !Untraced(w).Any() => true,
+        _ => null,
+    };
 
     private void AddNotRunning(Walk walk, TraceStep step, TracePlace at)
     {
@@ -429,19 +561,19 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
                 {
                     again = Rung(walk, above, PowerAt(above), $"calls it ({above.Source.Mnemonic})");
                     caller.Add(again);
-                    AddConditions(walk, again, above, _writers.RungsOf(above.At.Routine)[above.Rung], ConditionOf(above), PowerAt(above));
+                    AddConditions(walk, again, above, PowerAt(above));
                 }
 
                 caller.IsCause = again is null;
             }
             else if (!idle)
             {
-                AddConditions(walk, caller, call, _writers.RungsOf(call.At.Routine)[call.Rung], ConditionOf(call), PowerAt(call));
+                AddConditions(walk, caller, call, PowerAt(call));
             }
         }
     }
 
-    private Condition ConditionOf(TraceWriter w) => RungConditions.For(_writers.RungsOf(w.At.Routine)[w.Rung], w.Source) ?? Condition.Always;
+    private Condition ConditionOf(TraceWriter w) => w.Line?.Guard ?? RungConditions.For(_writers.RungsOf(w.At.Routine)[w.Rung], w.Source) ?? Condition.Always;
 
     // ------------------------------------------------------------------ what is on a rung
 
@@ -477,21 +609,27 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
     }
 
     /// <summary>Conditions in front of it that <see cref="RungConditions"/> does not know.</summary>
-    private static IEnumerable<Instruction> Untraced(LadderRung rung, TraceWriter w) => rung.Instructions.Where(i =>
+    private IEnumerable<Instruction> Untraced(TraceWriter w) => w.Line is not null ? [] : _writers.RungsOf(w.At.Routine)[w.Rung].Instructions.Where(i =>
         i.Position < w.Source.Position && InstructionSignatures.Find(i.Mnemonic)?.IsCondition == true && !RungConditions.IsCondition(i.Mnemonic));
 
-    private void AddConditions(Walk walk, TraceStep step, TraceWriter w, LadderRung rung, Condition condition, bool? power)
+    private void AddConditions(Walk walk, TraceStep step, TraceWriter w, bool? power)
     {
-        if (condition.IsAlways && !Untraced(rung, w).Any())
+        Condition condition = ConditionOf(w);
+        if (condition.IsAlways && power == true)
         {
-            step.Add(Note(walk, "nothing on the rung is in front of it, so it is always on", cause: true));
+            step.Add(Note(walk, w.Line is null ? "nothing on the rung is in front of it, so it is always on" : "it runs every scan", cause: true));
             return;
         }
 
         step.Add(Matter(walk, w, condition, power));
         if (power is null)
         {
-            foreach (Instruction i in Untraced(rung, w))
+            if (w.Line?.Unclear is { } unclear)
+            {
+                step.Add(Note(walk, unclear, cause: true));
+            }
+
+            foreach (Instruction i in Untraced(w))
             {
                 step.Add(Note(walk, $"{i.Mnemonic} on this rung is not worked out", cause: true));
             }
@@ -562,6 +700,13 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
             return Bit(walk, i.Operands[0].Trim(), value, w.At, w.Rung, passes == true ? string.Empty : $"has to be {(name == "XIC" ? "on" : "off")}");
         }
 
+        // "Ready = 1", as text often has it, is a contact in other words.
+        if (name is "EQU" or "NEQ" && i.Operands.Count == 2 && SimNumber.TryParse(i.Operands[1], out SimNumber state) && !state.IsReal && state.Integer is 0 or 1
+            && simulator.Find(w.At.Frame, i.Operands[0]) is { } bit && (bit.Bit >= 0 || bit.Node is SimAtom { Type: AtomType.Bool }))
+        {
+            return Bit(walk, i.Operands[0].Trim(), bit, w.At, w.Rung, passes == true ? string.Empty : $"has to be {OnOff(name == "EQU" == (state.Integer == 1))}");
+        }
+
         walk.Steps++;
         TraceStep step = new()
         {
@@ -591,8 +736,8 @@ internal sealed class PowerTrace(Simulator simulator, PlcProject project)
             List<TraceWriter> writers = _writers.Of(number, w.At);
             foreach (TraceWriter from in writers.Take(12))
             {
-                bool? power = from.IsText ? null : Runs(walk, from.At) == false ? false : PowerAt(from);
-                step.Add(Rung(walk, from, power, $"{from.Source.Mnemonic} writes {tag}{power switch { true => string.Empty, false => ", but not now", _ => string.Empty }}"));
+                bool? power = from.IsOpaque ? null : Runs(walk, from.At) == false ? false : PowerAt(from);
+                step.Add(Rung(walk, from, power, $"{(from.Line is not null && from.Source.Mnemonic == ":=" ? $"{from.Written} := {from.Source.Operands[1]}" : $"{from.Source.Mnemonic} writes {tag}")}{power switch { true => string.Empty, false => ", but not now", _ => string.Empty }}"));
             }
 
             if (writers.Count > 12)
