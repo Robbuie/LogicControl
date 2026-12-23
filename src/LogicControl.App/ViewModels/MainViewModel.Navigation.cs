@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using LogicControl.App.Composition;
 using LogicControl.App.ViewModels.Develop;
 using LogicControl.Core.Analysis;
@@ -28,6 +29,15 @@ public sealed partial class MainViewModel
     /// <summary>Test mode: the logic run on this PC, with its state drawn on the rungs.</summary>
     public TestViewModel Test { get; private set; } = null!;
 
+    /// <summary>"Why is this off?", in the same place as the cross-reference: one or the other is open.</summary>
+    public TraceViewModel Trace { get; private set; } = null!;
+
+    /// <summary>One of the two panes under the logic is open.</summary>
+    public bool IsLogicPaneOpen => References.IsOpen || Trace.IsOpen;
+
+    /// <summary>The operand last clicked on a rung.</summary>
+    private string? _lastOperand;
+
     /// <summary>The Ctrl+G box.</summary>
     public GoToViewModel GoTo { get; private set; } = null!;
 
@@ -42,6 +52,12 @@ public sealed partial class MainViewModel
     public RelayParameterCommand GoToWriterCommand { get; private set; } = null!;
 
     public RelayParameterCommand CrossReferenceCommand { get; private set; } = null!;
+
+    /// <summary>Traces why a bit is off, or on: the operand given, or the one last clicked.</summary>
+    public RelayParameterCommand WhyCommand { get; private set; } = null!;
+
+    /// <summary>Opens the rung a line of the trace is about.</summary>
+    public RelayParameterCommand GoToTraceCommand { get; private set; } = null!;
 
     public RelayCommand NextUseCommand { get; private set; } = null!;
 
@@ -133,6 +149,11 @@ public sealed partial class MainViewModel
                 ShowLadder = true;
             }
         };
+        Trace = new TraceViewModel(() => _analysis?.Project, () => Develop.Set, Test, DescriptionIn);
+        References.PropertyChanged += OnLogicPaneChanged;
+        Trace.PropertyChanged += OnLogicPaneChanged;
+        WhyCommand = new RelayParameterCommand(o => _ = WhyAsync(OperandIn(o)));
+        GoToTraceCommand = new RelayParameterCommand(o => GoToTrace(o as TraceRowViewModel));
         GoToIssueCommand = new RelayParameterCommand(o => GoToIssue(o as SimIssue), o => o is SimIssue);
         GoTo = new GoToViewModel(() => _analysis, () => _routine?.Routine, GoToItem);
         BackCommand = new RelayCommand(() => Travel(_back, _forward), () => _back.Count > 0);
@@ -182,6 +203,7 @@ public sealed partial class MainViewModel
 
     public void Follow(LadderTarget? target)
     {
+        _lastOperand = target?.Operand ?? _lastOperand;
         if (CallTarget(target) is { } called)
         {
             Visit(called, null);
@@ -189,6 +211,78 @@ public sealed partial class MainViewModel
         else if (target?.Operand is { } operand && !(Test.IsOn && Drive(operand)))
         {
             CrossReferenceOf(operand);
+        }
+    }
+
+    private void OnLogicPaneChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(TraceViewModel.IsOpen))
+        {
+            return;
+        }
+
+        if (ReferenceEquals(sender, Trace) && Trace.IsOpen)
+        {
+            References.IsOpen = false;
+        }
+        else if (ReferenceEquals(sender, References) && References.IsOpen)
+        {
+            Trace.IsOpen = false;
+        }
+
+        OnPropertyChanged(nameof(IsLogicPaneOpen));
+    }
+
+    /// <summary>Opens the trace on a bit of the routine on screen.</summary>
+    public async Task WhyAsync(string? operand)
+    {
+        string? asked = operand ?? _lastOperand ?? References.Operand;
+        if (_routine?.Routine is not { } routine || string.IsNullOrWhiteSpace(asked))
+        {
+            LogicMessage = "Click a contact or a coil on a rung first.";
+            return;
+        }
+
+        LogicMessage = null;
+        SelectedTab = LogicTab;
+        await Trace.AskAsync(routine, asked).ConfigureAwait(true);
+    }
+
+    /// <summary>Goes to the rung a line of the trace is about. The trace stays.</summary>
+    public void GoToTrace(TraceRowViewModel? row)
+    {
+        if (row?.Step is not { Routine: { } at } step || (step.Location < 0 && Same(at.QualifiedName, _routine?.Title)))
+        {
+            return;
+        }
+
+        if (_logic?.Routine(at.QualifiedName) is not { } routine)
+        {
+            LogicMessage = $"{at.QualifiedName} is only in your drafts so far; see it on the Develop tab.";
+            return;
+        }
+
+        if (at.Language != RoutineLanguage.Ladder)
+        {
+            Visit(routine, step.Location);
+            return;
+        }
+
+        // The trace is of the logic with the edits in it, and its rungs are counted there.
+        Visit(routine, null);
+        if (_showOriginal && RoutineHasEdits)
+        {
+            ShowOriginal = false;
+        }
+
+        if (step.Location >= 0)
+        {
+            ShowDraftRung(step.Location);
+        }
+
+        if (step.Instance is { } instance && Test.Instances.Contains(instance))
+        {
+            Test.Instance = instance;
         }
     }
 
@@ -445,6 +539,8 @@ public sealed partial class MainViewModel
         GoTo.IsOpen = false;
         ReplaceTag.Close();
         References.Clear();
+        Trace.Clear();
+        _lastOperand = null;
         Test.Reset(keepWatches: same);
         if (!same)
         {

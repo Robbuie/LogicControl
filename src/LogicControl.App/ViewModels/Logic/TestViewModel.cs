@@ -382,13 +382,16 @@ public sealed class TestViewModel : ObservableObject
                 return string.Empty;
             }
 
-            string time = TimeSpan.FromMilliseconds(sim.Now).ToString(sim.Now >= 3_600_000 ? @"h\:mm\:ss" : @"m\:ss\.f", CultureInfo.InvariantCulture);
             string state = HasFault ? "Faulted" : !_isRunning ? "Paused"
                 : _speed < 0.9 ? $"Running at {Math.Max(1, _speed * 100).ToString("0", CultureInfo.InvariantCulture)}% of real time" : "Running";
             string scope = sim.Scope switch { SimScope.Program => $"   ·   only {sim.ScopeRoutine!.Split('/')[0]}", SimScope.Routine => $"   ·   only {sim.ScopeRoutine}", _ => string.Empty };
-            return $"{state}   ·   {time}   ·   {sim.Scans.ToString("N0", CultureInfo.InvariantCulture)} scans{scope}";
+            return $"{state}   ·   {Clock}   ·   {sim.Scans.ToString("N0", CultureInfo.InvariantCulture)} scans{scope}";
         }
     }
+
+    /// <summary>The test's own time.</summary>
+    public string Clock => _sim is { Now: var now }
+        ? TimeSpan.FromMilliseconds(now).ToString(now >= 3_600_000 ? @"h\:mm\:ss" : @"m\:ss\.f", CultureInfo.InvariantCulture) : string.Empty;
 
     /// <summary>Said when the routine on screen shows no power, so that it is not taken for logic that is off.</summary>
     public string? NotScanned
@@ -538,6 +541,9 @@ public sealed class TestViewModel : ObservableObject
     public SimPoint? PointOf(string? operand) => PointOf(_routine()?.Routine, operand);
 
     internal SimPoint? PointOf(RoutineInfo? routine, string? operand) => _sim?.Point(routine, operand);
+
+    /// <summary>Why a bit is what it is in the test now, or null when it is not a bit there.</summary>
+    internal TraceResult? Why(RoutineInfo routine, string operand) => _sim?.Why(routine, operand);
 
     /// <summary>A number was clicked: the window puts the caret in <see cref="SelectedWatch"/>'s box.</summary>
     public event EventHandler? ValueWanted;

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.0 - why is this off?
+
+- **Why is this off?** Right-click a contact or coil on the Logic tab, or click one and press
+  Shift+F12. It lists the rungs that write the bit and what is in the way on each, then the same for
+  each of those, back to the inputs, values and timers it comes down to. A click on a line goes to its
+  rung. The same answers why a bit is on.
+  - In a test it uses the test's values, and follows them while the test is paused. Otherwise it uses
+    the values saved in the export, which are not live ones.
+  - It goes through aliases, copied words, subroutines that are not called and into Add-Ons. Structured
+    text, and anything it cannot work out, is named and not guessed at.
+
 ## 0.13.1 - Delete key on the ladder
 
 - Delete and Backspace take out an instruction you have just added, while it is still asking for its

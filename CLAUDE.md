@@ -43,7 +43,8 @@ src/LogicControl.Core/        engine - MUST NOT reference any UI assembly
                               LadderEdit (what is picked on a drawn rung, and changes to it)
     Simulation/               the Logic tab's test mode: Simulator (scans, calls, scope), SimInstructions
                               (what each instruction does), SimMemory + ExportValues (tags and their
-                              values from the export), SimRungState + SimPoint (what a view asks)
+                              values from the export), SimRungState + SimPoint (what a view asks),
+                              PowerTrace + TraceWriters (why a bit is off or on, back to its causes)
     Authoring/                drafts, DraftChecker, L5xWriter (import files), ProjectMerger
                               (write into a whole-project copy), LogicTemplates, DeclarationText,
                               DraftsFromProject (project -> drafts, the "before" of a comparison)
@@ -69,7 +70,7 @@ src/LogicControl.App/         WPF shell
     Diagnostics/              build info, settings.json, update check/download/apply (from NetControl)
     ViewModels/               WPF-free; everything the window shows. Develop/ is the Develop tab,
                               Assistant/ the Claude panel, Logic/ the Logic tab's cross-reference,
-                              Go to box, rung editor and test mode (MainViewModel.Navigation.cs, .RungEdits.cs)
+                              Go to box, rung editor, test mode and "why is it off" (MainViewModel.Navigation.cs, .RungEdits.cs)
     Views/                    MainWindow, AppearanceWindow, UpdateWindow, LadderRungView, TopologyView
 tests/LogicControl.Tests/     xUnit, net10.0-windows (references the App); Fixtures/Line3.L5X and
                               RobotCell.L5X (the controller Line3 talks to - the plant tests), AlarmCell.L5X (both alarm

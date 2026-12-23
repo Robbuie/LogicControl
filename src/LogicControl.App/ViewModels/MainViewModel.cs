@@ -249,6 +249,7 @@ public sealed partial class MainViewModel : ObservableObject
     private void ShowEdits()
     {
         Test.DraftsChanged();
+        Trace.DraftsChanged();
         RefreshRoutine();
         RefreshDescriptions();
     }

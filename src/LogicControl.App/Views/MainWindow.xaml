@@ -351,6 +351,46 @@
         <Ellipse Grid.Column="3" Style="{StaticResource LevelDot}" HorizontalAlignment="Right" />
       </Grid>
     </HierarchicalDataTemplate>
+
+    <!-- A line of "why is it off": lit as the ladder lights it, and in bold where the trail ends. -->
+    <HierarchicalDataTemplate DataType="{x:Type vm:TraceRowViewModel}" ItemsSource="{Binding Children}">
+      <DockPanel Background="Transparent" ToolTip="{Binding RungText}">
+        <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Margin="0,0,8,0" VerticalAlignment="Center" StrokeThickness="1.5">
+          <Ellipse.Style>
+            <Style TargetType="Ellipse">
+              <Setter Property="Fill" Value="Transparent" />
+              <Setter Property="Stroke" Value="Transparent" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding State}" Value="On">
+                  <Setter Property="Fill" Value="{DynamicResource good}" />
+                  <Setter Property="Stroke" Value="{DynamicResource good}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="Off">
+                  <Setter Property="Stroke" Value="{DynamicResource txt-2}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Ellipse.Style>
+        </Ellipse>
+        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Muted}" Text="{Binding Where}" VerticalAlignment="Center" Margin="12,0,0,0" />
+        <TextBlock DockPanel.Dock="Left" Text="{Binding Text}" VerticalAlignment="Center">
+          <TextBlock.Style>
+            <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+              <Setter Property="Foreground" Value="{DynamicResource txt-1}" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding IsCause}" Value="True">
+                  <Setter Property="FontWeight" Value="SemiBold" />
+                  <Setter Property="Foreground" Value="{DynamicResource txt-0}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
+        <TextBlock DockPanel.Dock="Left" Text="{Binding Description}" FontStyle="Italic" Foreground="{DynamicResource txt-1}" VerticalAlignment="Center" Margin="10,0,0,0"
+                   MaxWidth="320" TextTrimming="CharacterEllipsis" Visibility="{Binding HasDescription, Converter={StaticResource BoolToVisible}}" />
+        <TextBlock Style="{StaticResource Muted}" Text="{Binding Detail}" VerticalAlignment="Center" Margin="10,0,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail}" />
+      </DockPanel>
+    </HierarchicalDataTemplate>
   </Window.Resources>
 
   <DockPanel>
@@ -457,6 +497,8 @@
         <Separator />
         <MenuItem Header="Go to where it is _written" Command="{Binding GoToWriterCommand}" InputGestureText="F12"
                   ToolTip="For the operand last clicked: the rung with its coil, or whatever writes it. Again goes to the next one." />
+        <MenuItem Header="W_hy is it off, or on?" Command="{Binding WhyCommand}" Click="OnShowTab" Tag="5" InputGestureText="Shift+F12"
+                  ToolTip="For the bit last clicked: the rungs that decide it and what is in the way on each, back to the causes" />
         <MenuItem Header="_Next use" Command="{Binding NextUseCommand}" InputGestureText="F3" />
         <MenuItem Header="_Previous use" Command="{Binding PreviousUseCommand}" InputGestureText="Shift+F3" />
         <MenuItem Header="What _calls this routine" Command="{Binding ShowCallersCommand}" />
@@ -1559,7 +1601,7 @@
 
                 <GridSplitter Grid.Row="1" Height="8" HorizontalAlignment="Stretch" VerticalAlignment="Center" ResizeDirection="Rows"
                               ResizeBehavior="PreviousAndNext" Background="Transparent"
-                              Visibility="{Binding References.IsOpen, Converter={StaticResource BoolToVisible}}" />
+                              Visibility="{Binding IsLogicPaneOpen, Converter={StaticResource BoolToVisible}}" />
 
                 <!-- Cross-reference: every use of the operand last clicked, with its rung. A click goes there; the pane stays. -->
                 <Border Grid.Row="2" BorderBrush="{DynamicResource line}" BorderThickness="0,1,0,0" Padding="6,6,6,0"
@@ -1598,6 +1640,26 @@
                         <DataGridTextColumn Header="Rung" Binding="{Binding Text}" Width="*" FontFamily="{DynamicResource mono}" />
                       </DataGrid.Columns>
                     </DataGrid>
+                  </DockPanel>
+                </Border>
+
+                <!-- Why is it off: the bit, the rungs that decide it, what is in the way on each. A click goes to the rung; the tree stays. -->
+                <Border Grid.Row="2" BorderBrush="{DynamicResource line}" BorderThickness="0,1,0,0" Padding="6,6,6,0"
+                        Visibility="{Binding Trace.IsOpen, Converter={StaticResource BoolToVisible}}">
+                  <DockPanel DataContext="{Binding Trace}">
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                      <Button DockPanel.Dock="Right" Style="{StaticResource ToolButton}" Command="{Binding CloseCommand}" Padding="6,0" Margin="6,0,0,0"
+                              VerticalAlignment="Top" ToolTip="Close">
+                        <TextBlock Style="{StaticResource Glyph}" FontSize="10" Text="&#xE711;" />
+                      </Button>
+                      <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="Ask again" Command="{Binding AgainCommand}" VerticalAlignment="Top" Margin="10,0,0,0"
+                              ToolTip="Work it out again with the values as they are now. A paused test does it by itself." />
+                      <StackPanel>
+                        <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{DynamicResource txt-0}" />
+                        <TextBlock Style="{StaticResource Muted}" Text="{Binding Basis}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                      </StackPanel>
+                    </DockPanel>
+                    <TreeView x:Name="TraceTree" ItemsSource="{Binding Rows}" MouseLeftButtonUp="OnTraceClick" PreviewKeyDown="OnTraceKey" />
                   </DockPanel>
                 </Border>
               </Grid>

@@ -528,6 +528,7 @@ public partial class MainWindow : Window
             vm.TopLineRequested += OnTopLineRequested;
             vm.TopLine = TopLine;
             vm.References.PropertyChanged += OnReferencesChanged;
+            vm.Trace.PropertyChanged += OnTraceChanged;
             vm.Test.PropertyChanged += OnTestChanged;
             vm.Test.ValueWanted += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Input, FocusWatchedValue);
             SizeNavigator(vm.ShowNavigator);
@@ -1479,6 +1480,7 @@ public partial class MainWindow : Window
             + "  Click\tAn operand to cross-reference it, a JSR or Add-On title to open it\n"
             + "  Ctrl+click, F12\tGo to the rung that writes it; again for the next\n"
             + "  F3, Shift+F3\tNext, previous use\n"
+            + "  Shift+F12\tWhy the bit last clicked is off, or on\n"
             + "  Ctrl+G\tGo to a rung, routine, Add-On or tag\n"
             + "  Alt+Left, Alt+Right\tBack, forward (or the mouse's side buttons)\n"
             + "  Ctrl+PgUp, Ctrl+PgDn\tPrevious, next open routine\n"

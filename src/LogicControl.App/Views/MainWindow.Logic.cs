@@ -36,6 +36,7 @@ public partial class MainWindow
         Bind(Key.Right, ModifierKeys.Alt, vm => vm.ForwardCommand.Execute(null));
         Bind(Key.G, ModifierKeys.Control, _ => ShowGoTo());
         Bind(Key.F12, ModifierKeys.None, vm => vm.GoToWriterCommand.Execute(null));
+        Bind(Key.F12, ModifierKeys.Shift, vm => vm.WhyCommand.Execute(null));
         Bind(Key.F3, ModifierKeys.None, vm => vm.NextUseCommand.Execute(null));
         Bind(Key.F3, ModifierKeys.Shift, vm => vm.PreviousUseCommand.Execute(null));
         Bind(Key.F2, ModifierKeys.None, vm =>
@@ -176,23 +177,60 @@ public partial class MainWindow
 
         if (e.PropertyName == nameof(ReferencesViewModel.IsOpen))
         {
-            // A row with a height keeps its space even with nothing in it, so closed is zero; the
-            // height it was dragged to is kept for next time.
-            if (references.IsOpen)
-            {
-                ReferencesRow.Height = _referencesHeight;
-                ReferencesRow.MinHeight = 90;
-            }
-            else
-            {
-                _referencesHeight = ReferencesRow.Height.Value > 0 ? ReferencesRow.Height : _referencesHeight;
-                ReferencesRow.MinHeight = 0;
-                ReferencesRow.Height = new GridLength(0);
-            }
+            SizeLogicPane();
         }
         else if (e.PropertyName == nameof(ReferencesViewModel.Selected) && references.Selected is { } row)
         {
             ReferenceGrid.ScrollIntoView(row);
+        }
+    }
+
+    /// <summary>
+    /// The cross-reference and the trace share a row. A row with a height keeps its space even with
+    /// nothing in it, so closed is zero; the height it was dragged to is kept for next time.
+    /// </summary>
+    private void SizeLogicPane()
+    {
+        bool open = ViewModel?.IsLogicPaneOpen == true;
+        if (open == ReferencesRow.Height.Value > 0)
+        {
+            return;
+        }
+
+        if (!open)
+        {
+            _referencesHeight = ReferencesRow.Height;
+        }
+
+        ReferencesRow.MinHeight = open ? 90 : 0;
+        ReferencesRow.Height = open ? _referencesHeight : new GridLength(0);
+    }
+
+    // ------------------------------------------------------------------ why is it off
+
+    private void OnTraceChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(TraceViewModel.IsOpen))
+        {
+            SizeLogicPane();
+        }
+    }
+
+    /// <summary>A click on a line goes to its rung; one on the arrow only opens or closes it.</summary>
+    private void OnTraceClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is FrameworkElement { DataContext: TraceRowViewModel row } at && at.TemplatedParent is not System.Windows.Controls.Primitives.ToggleButton)
+        {
+            ViewModel?.GoToTrace(row);
+        }
+    }
+
+    private void OnTraceKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && TraceTree.SelectedItem is TraceRowViewModel row)
+        {
+            ViewModel?.GoToTrace(row);
+            e.Handled = true;
         }
     }
 
@@ -487,6 +525,11 @@ public partial class MainWindow
 
         if (target.Operand is { } operand && TagReference.BaseNames(operand).Count > 0)
         {
+            if (WhyText(vm, target, operand) is { } why)
+            {
+                Add(menu, why, () => vm.WhyCommand.Execute(operand), "Shift+F12");
+            }
+
             Add(menu, $"Go to where {operand} is written", () => vm.GoToWriterCommand.Execute(operand), "Ctrl+click");
             Add(menu, $"Cross-reference {operand}", () => vm.CrossReferenceCommand.Execute(operand), vm.Test.IsOn ? null : "Click");
             Add(menu, "Show in Tags", () => vm.ShowOperandCommand.Execute(operand));
@@ -516,6 +559,15 @@ public partial class MainWindow
         {
             menu.Items.Add(new Separator());
         }
+    }
+
+    /// <summary>Asked only of what can be a bit: in a test that is known, otherwise the instruction says.</summary>
+    private static string? WhyText(MainViewModel vm, LadderTarget target, string operand)
+    {
+        bool bit = target.Instruction?.Mnemonic.ToUpperInvariant() is "XIC" or "XIO" or "OTE" or "OTL" or "OTU" or "ONS" or "OSR" or "OSF";
+        return vm.Test.PointOf(operand) is { } point
+            ? point.IsBool || (bit && point.IsValue) ? $"Why is {operand} {(point.IsOn ? "on" : "off")}?" : null
+            : bit || target.Instruction is not { } i || !InstructionCatalog.IsKnown(i.Mnemonic) ? $"Why is {operand} off, or on?" : null;
     }
 
     private static void AddRungItems(ContextMenu menu, MainViewModel vm, LogicLineViewModel line)

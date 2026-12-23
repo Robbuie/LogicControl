@@ -53,6 +53,7 @@ public sealed class Simulator
     private readonly Dictionary<string, string> _shown = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, long> _taskDue = new(StringComparer.OrdinalIgnoreCase);
     private SimFrame? _bench;
+    private PowerTrace? _trace;
     private long _pass;
 
     public Simulator(PlcProject project, DevelopmentSet? drafts = null, ExportValues? values = null)
@@ -95,6 +96,7 @@ public sealed class Simulator
         _checks.Clear();
         _instances.Clear();
         _bench = null;
+        _trace = null;
     }
 
     // ------------------------------------------------------------------ running
@@ -416,6 +418,34 @@ public sealed class Simulator
     {
         SimFrame? frame = routine is null ? new SimFrame(null, null, string.Empty) : routine.OwnerIsAoi ? Shown(routine.Owner) : FrameOf(routine.Owner);
         return frame is not null && Find(frame, operand) is { } place ? new SimPoint(operand!.Trim(), place) : null;
+    }
+
+    /// <summary>
+    /// Why a bit is what it is, from the values as they are now, or null when <paramref name="operand"/> is
+    /// not a bit there. Runs nothing and changes nothing.
+    /// </summary>
+    public TraceResult? Why(RoutineInfo routine, string operand)
+    {
+        ArgumentNullException.ThrowIfNull(routine);
+        return _routines.TryGetValue(routine.QualifiedName, out RoutineInfo? r) ? (_trace ??= new PowerTrace(this, _project)).Of(r, operand) : null;
+    }
+
+    internal SimFrame? ShownFrame(string aoi) => Shown(aoi);
+
+    /// <summary>The routines a scan starts at.</summary>
+    internal IEnumerable<RoutineInfo> Roots() => All().Select(r => r.Routine);
+
+    /// <summary>Whether a condition would let power through now. Only for instructions that read.</summary>
+    internal Power Passes(Instruction condition, RoutineInfo routine, SimFrame frame)
+    {
+        try
+        {
+            return _compiler.Compile(condition, routine, CheckFrame(routine)).Scan(new SimRun(this, 0, Now), frame, Power.On);
+        }
+        catch (SimFaultException)
+        {
+            return Power.Unknown;
+        }
     }
 
     internal SimPlace? Find(SimFrame frame, string? operand)

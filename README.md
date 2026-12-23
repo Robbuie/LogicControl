@@ -19,7 +19,9 @@ back as L5X for Studio 5000 to import.
   names suggested as you type; Ctrl+H replaces a tag across a rung or routine. **Test** (Ctrl+T)
   runs the logic on your PC with your edits in it: toggle bits, type values, force, watch, and see
   power on the rungs. It is a simulation of ladder, not of a controller: no I/O, and what it cannot
-  run it marks.
+  run it marks. **Why is this off?** (right-click a bit, or Shift+F12) lists what holds it off, rung
+  by rung, back to the inputs and values it comes down to - by the test's values, or by those saved
+  in the export.
 - **System** - the controller drawn as a system: bridges, devices and every link, coloured by kind.
   Add the other controllers' exports and they join into one plant, checked across controllers:
   consumed tags nobody produces, type and RPI mismatches, messages to tags that are not there, two
