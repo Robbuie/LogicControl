@@ -121,6 +121,8 @@ public sealed class DevelopViewModel : ObservableObject
     /// <summary>Records edits typed since the last revision, if any.</summary>
     public void CommitPending()
     {
+        // An operand still being typed on a rung is part of it.
+        (Editor as IRungHost)?.Rungs.FinishTyping();
         CheckTyping();
         if (_pendingLabel is { } label)
         {
@@ -703,6 +705,7 @@ public sealed class DevelopViewModel : ObservableObject
     /// <summary>Writes the drafts into a copy of the open project at <paramref name="outputPath"/>.</summary>
     public MergeReport MergeInto(string outputPath)
     {
+        (Editor as IRungHost)?.Rungs.FinishTyping();
         CheckTyping();
         if (!CanMerge || _project is null)
         {
@@ -725,6 +728,18 @@ public sealed class DevelopViewModel : ObservableObject
     /// revision, an export, Claude's tools - calls <see cref="CommitPending"/>, which runs it.
     /// </summary>
     public Action<Action>? AfterTyping { get; set; }
+
+    /// <summary>What the open project says about names, for the rung editor; null on its own.</summary>
+    public LogicNames? Names { get; set; }
+
+    private bool _showRungText;
+
+    /// <summary>A rung's text is shown or hidden as it last was, here and on the Logic tab.</summary>
+    internal void TextLikeLastTime(RungEditViewModel edit)
+    {
+        edit.IsTextShown |= _showRungText;
+        edit.TextToggled += (_, _) => _showRungText = edit.IsTextShown;
+    }
 
     private bool _typedSinceCheck;
 

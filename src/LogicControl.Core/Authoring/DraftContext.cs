@@ -16,6 +16,7 @@ public sealed class DraftContext
     private readonly Dictionary<string, Dictionary<string, string>> _aoiMembers = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string?> _controllerTags = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Dictionary<string, string?>> _programTags = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string? Program, string Name), string> _aliases = new(new ScopedName());
     private readonly Dictionary<string, HashSet<string>> _routines = new(StringComparer.OrdinalIgnoreCase);
 
     public DraftContext(DevelopmentSet set, PlcProject? project = null)
@@ -44,6 +45,7 @@ public sealed class DraftContext
             foreach (TagInfo t in project.Tags)
             {
                 _controllerTags[t.Name] = t.DataType;
+                Alias(null, t.Name, t.AliasFor);
             }
 
             foreach (ProgramInfo p in project.Programs)
@@ -52,6 +54,7 @@ public sealed class DraftContext
                 foreach (TagInfo t in p.Tags)
                 {
                     _programTags[p.Name][t.Name] = t.DataType;
+                    Alias(p.Name, t.Name, t.AliasFor);
                 }
 
                 foreach (RoutineInfo r in p.Routines)
@@ -93,6 +96,7 @@ public sealed class DraftContext
 
         foreach (TagDraft t in set.Tags)
         {
+            Alias(t.Program, t.Name, t.AliasFor);
             if (t.Program is null)
             {
                 _controllerTags[t.Name] = t.AliasFor is null ? t.DataType : null;
@@ -175,6 +179,59 @@ public sealed class DraftContext
         }
 
         return _controllerTags.TryGetValue(name, out type);
+    }
+
+    /// <summary>Every tag a rung in <paramref name="program"/> can use: its own, and the controller's it does not hide.</summary>
+    public IEnumerable<(string Name, string? Type)> TagsIn(string program)
+    {
+        Dictionary<string, string?>? local = _programTags.GetValueOrDefault(program);
+        return (local ?? []).Concat(_controllerTags.Where(t => local?.ContainsKey(t.Key) != true)).Select(t => (t.Key, t.Value));
+    }
+
+    public IEnumerable<string> RoutinesOf(string program) => _routines.GetValueOrDefault(program) ?? [];
+
+    /// <summary>What a tag seen from <paramref name="program"/> is an alias for, or null when it is not one.</summary>
+    public string? AliasOf(string program, string name) =>
+        _aliases.GetValueOrDefault((_programTags.GetValueOrDefault(program)?.ContainsKey(name) == true ? program : null, name));
+
+    /// <summary>The type of a member of <paramref name="type"/>, or null when it is not known.</summary>
+    public string? MemberType(string? type, string member)
+    {
+        if (type is null)
+        {
+            return null;
+        }
+
+        if ((_udtMembers.GetValueOrDefault(type) ?? _aoiMembers.GetValueOrDefault(type)) is { } members)
+        {
+            return members.GetValueOrDefault(member) is { Length: > 0 } found ? found : null;
+        }
+
+        return type.ToUpperInvariant() is "TIMER" or "COUNTER" or "CONTROL" && LogixTypes.MembersOf(type)!.Contains(member, StringComparer.OrdinalIgnoreCase)
+            ? member.ToUpperInvariant() is "PRE" or "ACC" or "LEN" or "POS" ? "DINT" : "BOOL"
+            : null;
+    }
+
+    private void Alias(string? program, string name, string? target)
+    {
+        // A draft that is not an alias takes the place of a project tag that was.
+        if (target is null)
+        {
+            _aliases.Remove((program, name));
+        }
+        else
+        {
+            _aliases[(program, name)] = target;
+        }
+    }
+
+    private sealed class ScopedName : IEqualityComparer<(string? Program, string Name)>
+    {
+        public bool Equals((string? Program, string Name) x, (string? Program, string Name) y) =>
+            string.Equals(x.Program, y.Program, StringComparison.OrdinalIgnoreCase) && string.Equals(x.Name, y.Name, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode((string? Program, string Name) x) =>
+            HashCode.Combine(x.Program is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(x.Program), StringComparer.OrdinalIgnoreCase.GetHashCode(x.Name));
     }
 
     private Dictionary<string, string?> Tags(string program)

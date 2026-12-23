@@ -525,6 +525,8 @@ public partial class MainWindow : Window
             vm.Assistant.PropertyChanged += OnAssistantChanged;
             vm.PropertyChanged += OnMainChanged;
             vm.LineFocusRequested += OnLineFocusRequested;
+            vm.TopLineRequested += OnTopLineRequested;
+            vm.TopLine = TopLine;
             vm.References.PropertyChanged += OnReferencesChanged;
             vm.Test.PropertyChanged += OnTestChanged;
             vm.Test.ValueWanted += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Input, FocusWatchedValue);
@@ -1332,6 +1334,43 @@ public partial class MainWindow : Window
         });
     }
 
+    private ItemsControl LogicLines => ViewModel?.LadderVisible == true ? LadderList : TextList;
+
+    /// <summary>The first line that is wholly or partly in view, or null while the Logic tab is not.</summary>
+    private int? TopLine()
+    {
+        if (!LogicLines.IsVisible || FindChild<ScrollViewer>(LogicLines) is not { } scroll || FindChild<VirtualizingStackPanel>(LogicLines) is not { } panel)
+        {
+            return null;
+        }
+
+        return panel.Children.OfType<FrameworkElement>()
+            .Where(row => row.IsVisible && row.TranslatePoint(new Point(0, row.ActualHeight), scroll).Y > 1)
+            .Select(row => (int?)LogicLines.ItemContainerGenerator.IndexFromContainer(row))
+            .Where(i => i >= 0).Min();
+    }
+
+    /// <summary>Puts a line at the top, where a jump is content with it anywhere in view.</summary>
+    private void OnTopLineRequested(object? sender, int index)
+    {
+        _jumpedAt = Environment.TickCount64;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        {
+            ItemsControl list = LogicLines;
+            if (index >= list.Items.Count || FindChild<ScrollViewer>(list) is not { } scroll || FindChild<VirtualizingStackPanel>(list) is not { } panel)
+            {
+                return;
+            }
+
+            panel.BringIndexIntoViewPublic(index);
+            list.UpdateLayout();
+            if (list.ItemContainerGenerator.ContainerFromIndex(index) is FrameworkElement { IsVisible: true } row)
+            {
+                scroll.ScrollToVerticalOffset(scroll.VerticalOffset + row.TranslatePoint(new Point(0, 0), scroll).Y);
+            }
+        });
+    }
+
     private static T? FindChild<T>(DependencyObject parent)
         where T : DependencyObject
     {
@@ -1442,7 +1481,14 @@ public partial class MainWindow : Window
             + "  F3, Shift+F3\tNext, previous use\n"
             + "  Ctrl+G\tGo to a rung, routine, Add-On or tag\n"
             + "  Alt+Left, Alt+Right\tBack, forward (or the mouse's side buttons)\n"
+            + "  Ctrl+PgUp, Ctrl+PgDn\tPrevious, next open routine\n"
+            + "  Ctrl+W\tClose the routine on screen\n"
             + "  Double-click, F2\tEdit the rung in place\n"
+            + "  Enter, or a letter\tWhile editing: type the tag that is picked, or an instruction in a gap\n"
+            + "  Arrows, Shift+click\tWhile editing: move along the rung, pick several\n"
+            + "  Ctrl+B, Ins, Del\tWhile editing: branch around, add an instruction, delete\n"
+            + "  Ctrl+Space\tWhile editing a rung: the names that fit here\n"
+            + "  Ctrl+H\tReplace a tag on a rung or through the routine\n"
             + "  Ctrl+D\tTag descriptions on the ladder\n"
             + "  Ctrl+T\tTest the logic offline, on or off\n"
             + "  F8, F9\tIn a test: run or pause, scan once\n"

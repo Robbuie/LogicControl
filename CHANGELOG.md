@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.13.0 - edit on the ladder, several routines open
+
+- **Rungs are edited on the drawing**, in the place of the rung, with the neutral text out of sight
+  (Text shows it).
+  - Click an instruction, a box row, a branch's side or a dot on the wire. The buttons, Paste and
+    what you type go there, not at the end of the rung. Shift+click picks several.
+  - Double-click or Enter types over a tag right where it is drawn; Tab goes to the next operand. A
+    new instruction asks for its tag straight away. In a gap, just type: XIC Start.
+  - Branch goes around what is picked and leaves you in the new leg; + Leg adds another. Delete
+    leaves a bare wire in a leg, and takes the leg out the second time.
+  - Arrows move, Ctrl+Z and Ctrl+Y undo and redo, Ctrl+X, C and V move logic about.
+  - The same in the Develop tab, for the rung selected there: every change goes into the draft as it
+    is made, and names are suggested there too.
+- **Several routines open at once** on the Logic tab, each on its own tab. A jump, the organizer or
+  Back opens one or comes back to it, on the rung and at the place it was left. Ctrl+PgUp and
+  Ctrl+PgDn go along them; Ctrl+W, the cross or a middle click closes one. Edits stay in your drafts.
+- Reloading the export stays on the routine that was open instead of going to the main one.
+- **Names are suggested as you type a rung** on the Logic tab: instructions, tags the routine can
+  see, members through data types, Add-Ons and aliases, I/O points already used or described, and
+  routines in a JSR. The type the operand takes comes first, with descriptions alongside. Tab or
+  Enter puts one in, Esc closes the list, Ctrl+Space opens it anywhere.
+- **Replace a tag** (Ctrl+H, or right-click an operand) on one rung or all through a routine.
+  M101 takes M101.Run with it; whole names only. Every rung is shown before and after and can be
+  left out, and the change is one step in the history.
+
 ## 0.12.0 - tag descriptions on the ladder
 
 - **Tag descriptions on the ladder**, above each contact and coil and under each operand in a box.

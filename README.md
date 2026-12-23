@@ -13,7 +13,10 @@ back as L5X for Studio 5000 to import.
   Ctrl+L). Tag descriptions sit on the
   rungs (Ctrl+D). Click an operand to list every use of it under
   the ladder, Ctrl+click for the rung that writes it, a JSR or Add-On to step into it; Back,
-  Forward and Ctrl+G get around. Double-click a rung to edit it right there. **Test** (Ctrl+T)
+  Forward and Ctrl+G get around. Every routine you open keeps
+  its own tab. Double-click a rung to edit it on the
+  drawing: pick a contact or a gap, add instructions and branches there, type tags in place with
+  names suggested as you type; Ctrl+H replaces a tag across a rung or routine. **Test** (Ctrl+T)
   runs the logic on your PC with your edits in it: toggle bits, type values, force, watch, and see
   power on the rungs. It is a simulation of ladder, not of a controller: no I/O, and what it cannot
   run it marks.

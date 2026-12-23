@@ -3,6 +3,7 @@ using System.Globalization;
 using LogicControl.App.Composition;
 using LogicControl.Core.Authoring;
 using LogicControl.Core.Logic;
+using LogicControl.Core.Model;
 
 namespace LogicControl.App.ViewModels.Develop;
 
@@ -13,8 +14,9 @@ public interface IRungHost
 }
 
 /// <summary>
-/// The rung editor shared by routines and AOIs: a list of rungs, each a text box with its ladder
-/// drawn under it as it is typed and its problems listed beside it.
+/// The rung editor shared by routines and AOIs: a list of rungs, each drawn as
+/// ladder with its problems under it. The selected one is edited on its drawing, by the same
+/// <see cref="RungEditViewModel"/> as on the Logic tab.
 ///
 /// <para>Edits go straight into the draft's <see cref="RungDraft"/> list, so the list here and the
 /// draft never disagree; adding, removing and moving keep both in step.</para>
@@ -24,13 +26,15 @@ public sealed class RungListViewModel : ObservableObject
     private readonly DevelopViewModel _owner;
     private readonly List<RungDraft> _rungs;
     private readonly Func<RungScope> _scope;
+    private readonly Func<RoutineInfo> _place;
     private RungEditorViewModel? _selected;
 
-    public RungListViewModel(DevelopViewModel owner, List<RungDraft> rungs, Func<RungScope> scope)
+    public RungListViewModel(DevelopViewModel owner, List<RungDraft> rungs, Func<RungScope> scope, Func<RoutineInfo> place)
     {
         _owner = owner;
         _rungs = rungs;
         _scope = scope;
+        _place = place;
 
         foreach (RungDraft r in rungs)
         {
@@ -46,7 +50,6 @@ public sealed class RungListViewModel : ObservableObject
         RemoveCommand = new RelayParameterCommand(o => Remove(o as RungEditorViewModel ?? _selected), o => (o ?? _selected) is RungEditorViewModel);
         MoveUpCommand = new RelayParameterCommand(o => Move(o as RungEditorViewModel ?? _selected, -1), o => (o ?? _selected) is RungEditorViewModel r && Items.IndexOf(r) > 0);
         MoveDownCommand = new RelayParameterCommand(o => Move(o as RungEditorViewModel ?? _selected, +1), o => (o ?? _selected) is RungEditorViewModel r && Items.IndexOf(r) < Items.Count - 1);
-        InsertSnippetCommand = new RelayParameterCommand(o => InsertSnippet(o as string), o => o is string);
     }
 
     public ObservableCollection<RungEditorViewModel> Items { get; } = [];
@@ -56,8 +59,15 @@ public sealed class RungListViewModel : ObservableObject
         get => _selected;
         set
         {
+            if (ReferenceEquals(_selected, value))
+            {
+                return;
+            }
+
+            _selected?.EndEdit();
             if (SetProperty(ref _selected, value))
             {
+                value?.BeginEdit();
                 DuplicateCommand.NotifyCanExecuteChanged();
                 RemoveCommand.NotifyCanExecuteChanged();
                 MoveUpCommand.NotifyCanExecuteChanged();
@@ -68,10 +78,7 @@ public sealed class RungListViewModel : ObservableObject
 
     public string Summary => $"{Items.Count.ToString(CultureInfo.InvariantCulture)} rung{(Items.Count == 1 ? string.Empty : "s")}";
 
-    /// <summary>Common shapes for the quick-insert row: a contact, a coil, a branch, a timer...</summary>
-    public IReadOnlyList<SnippetViewModel> Snippets => CommonSnippets;
-
-    /// <summary>The same shapes, for the rung editor on the Logic tab.</summary>
+    /// <summary>Common shapes for the ladder editor's buttons: a contact, a coil, a timer...</summary>
     public static IReadOnlyList<SnippetViewModel> CommonSnippets { get; } =
     [
         new("-| |-", "XIC(?)", "Examine if closed"),
@@ -79,7 +86,6 @@ public sealed class RungListViewModel : ObservableObject
         new("-( )-", "OTE(?)", "Output energize"),
         new("-(L)-", "OTL(?)", "Output latch"),
         new("-(U)-", "OTU(?)", "Output unlatch"),
-        new("[ , ]", "[XIC(?),XIC(?)]", "Branch with two legs"),
         new("TON", "TON(?,1000,0)", "Timer on delay"),
         new("CTU", "CTU(?,10,0)", "Count up"),
         new("ONS", "ONS(?)", "One shot"),
@@ -102,9 +108,6 @@ public sealed class RungListViewModel : ObservableObject
 
     public RelayParameterCommand MoveDownCommand { get; }
 
-    /// <summary>Appends a snippet to the selected rung, before its output if it is a condition.</summary>
-    public RelayParameterCommand InsertSnippetCommand { get; }
-
     /// <summary>Selects rung <paramref name="index"/> - from a click in the issue list.</summary>
     public void Focus(int index)
     {
@@ -115,6 +118,23 @@ public sealed class RungListViewModel : ObservableObject
     }
 
     internal RungScope Scope() => _scope();
+
+    /// <summary>What was typed on the ladder and not yet entered goes into the draft, if it can.</summary>
+    internal void FinishTyping() => _selected?.Edit?.FinishTypingOrDrop();
+
+    internal RungEditViewModel EditorOf(RungEditorViewModel rung)
+    {
+        LogicNames? names = _owner.Names;
+        var edit = new RungEditViewModel(
+            rung.Number, isNew: false, rung.Text, string.Empty, _scope, name => _owner.Shapes(name), () => { }, () => { },
+            (typed, caret) => RungCompletion.At(typed, caret, _scope(), names?.Points(), operand => names?.DescriptionOf(_place(), operand)),
+            isLive: true)
+        {
+            Describe = operand => names?.Describe(_place(), operand),
+        };
+        _owner.TextLikeLastTime(edit);
+        return edit;
+    }
 
     internal void Changed(RungEditorViewModel? rung)
     {
@@ -191,62 +211,6 @@ public sealed class RungListViewModel : ObservableObject
         Changed(null);
     }
 
-    private void InsertSnippet(string? snippet)
-    {
-        if (snippet is null)
-        {
-            return;
-        }
-
-        RungEditorViewModel target = _selected ?? Items.LastOrDefault() ?? Add();
-        target.Text = SnippetInsert(target.Text, snippet);
-    }
-
-    private RungEditorViewModel Add()
-    {
-        Insert(Items.Count, new RungDraft(string.Empty));
-        return Items[^1];
-    }
-
-    /// <summary>
-    /// Where a snippet goes: a condition before the rung's trailing outputs, an output at the end.
-    /// A placeholder rung - XIC(?)OTE(?) as created - is replaced rather than added to.
-    /// </summary>
-    internal static string SnippetInsert(string text, string snippet)
-    {
-        string body = (text ?? string.Empty).Trim().TrimEnd(';');
-        if (body.Length == 0 || body == "XIC(?)OTE(?)")
-        {
-            return snippet + ";";
-        }
-
-        string mnemonic = snippet.TrimStart('[').Split('(')[0];
-        bool condition = InstructionSignatures.Find(mnemonic)?.IsCondition ?? false;
-        if (!condition)
-        {
-            return body + snippet + ";";
-        }
-
-        LadderRung rung = LadderParser.Parse(body);
-        if (!rung.IsValid)
-        {
-            return body + snippet + ";";
-        }
-
-        // Insert before the first top-level output.
-        int at = body.Length;
-        foreach (LadderNode node in rung.Root.Items)
-        {
-            if (node is LadderInstruction li && InstructionSignatures.Find(li.Instruction.Mnemonic) is { IsCondition: false })
-            {
-                at = li.Instruction.Position;
-                break;
-            }
-        }
-
-        return body[..at] + snippet + body[at..] + ";";
-    }
-
     private void Renumber()
     {
         for (int i = 0; i < Items.Count; i++)
@@ -257,6 +221,10 @@ public sealed class RungListViewModel : ObservableObject
         OnPropertyChanged(nameof(Summary));
     }
 }
+
+/// <summary>What the open project knows about names: I/O points in use, and what an operand in a routine is.</summary>
+public sealed record LogicNames(
+    Func<IReadOnlyList<string>?> Points, Func<RoutineInfo, string, string?> DescriptionOf, Func<RoutineInfo, string, string?> Describe);
 
 /// <summary>A quick-insert button: what it shows, what it inserts, what it is.</summary>
 public sealed record SnippetViewModel(string Label, string Text, string ToolTip);
@@ -278,6 +246,42 @@ public sealed class RungEditorViewModel : ObservableObject
 
     public RungDraft Draft { get; }
 
+    private RungEditViewModel? _edit;
+
+    /// <summary>The ladder editor, while this is the selected rung.</summary>
+    public RungEditViewModel? Edit
+    {
+        get => _edit;
+        private set
+        {
+            if (SetProperty(ref _edit, value))
+            {
+                OnPropertyChanged(nameof(IsPlain));
+            }
+        }
+    }
+
+    public bool IsPlain => _edit is null;
+
+    internal void BeginEdit()
+    {
+        RungEditViewModel edit = _list.EditorOf(this);
+        edit.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(RungEditViewModel.Text))
+            {
+                Text = edit.Text;
+            }
+        };
+        Edit = edit;
+    }
+
+    internal void EndEdit()
+    {
+        _edit?.FinishTypingOrDrop();
+        Edit = null;
+    }
+
     public int Number
     {
         get => _number;
@@ -294,6 +298,11 @@ public sealed class RungEditorViewModel : ObservableObject
                 Draft.Text = value ?? string.Empty;
                 OnPropertyChanged();
                 Recheck();
+                if (_edit is { } edit)
+                {
+                    edit.Text = Draft.Text;
+                }
+
                 _list.Changed(this);
             }
         }

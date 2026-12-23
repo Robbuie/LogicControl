@@ -81,6 +81,42 @@ public static class RungParser
     }
 
     /// <summary>
+    /// Where each operand of an instruction read from <paramref name="text"/> stands in it, spaces
+    /// around it included - the same operands, in the same order, as <see cref="SplitOperands"/> gives.
+    /// </summary>
+    internal static IEnumerable<(int Start, int End)> OperandRanges(string text, Instruction instruction)
+    {
+        int open = text.IndexOf('(', instruction.Position);
+        if (open < 0 || instruction.Operands.Count == 0)
+        {
+            yield break;
+        }
+
+        int close = FindClose(text, open);
+        int depth = 0;
+        bool quoted = false;
+        int start = open + 1;
+        for (int i = start; i < close; i++)
+        {
+            char c = text[i];
+            quoted ^= c == '\'';
+            if (quoted)
+            {
+                continue;
+            }
+
+            depth += c is '(' or '[' ? 1 : c is ')' or ']' ? -1 : 0;
+            if (c == ',' && depth == 0)
+            {
+                yield return (start, i);
+                start = i + 1;
+            }
+        }
+
+        yield return (start, close);
+    }
+
+    /// <summary>
     /// The index of the parenthesis that closes the one at <paramref name="open"/>, or the end of
     /// the text when an unfinished rung never closes it.
     /// </summary>

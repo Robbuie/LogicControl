@@ -221,7 +221,32 @@
       </Style.Triggers>
     </Style>
 
-    <!-- A rung being changed where it is drawn: comment, text, quick inserts, the ladder as typed, and what is wrong with it.
+    <!-- The names that fit where the caret is, under the box they are typed in. -->
+    <DataTemplate DataType="{x:Type vm:CompletionViewModel}">
+      <Border Width="460" MaxHeight="280" Background="{DynamicResource bg-2}" BorderBrush="{DynamicResource bg-4}" BorderThickness="1"
+              CornerRadius="{DynamicResource corner-sm}" Padding="4">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Muted}" Text="{Binding Hint}" Margin="6,2,6,4"
+                     Visibility="{Binding HasHint, Converter={StaticResource BoolToVisible}}" />
+          <ListBox Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource PlainListItem}" Focusable="False"
+                   ItemsSource="{Binding Items}" SelectedItem="{Binding Selected, Mode=TwoWay}"
+                   SelectionChanged="OnCompletionSelected" PreviewMouseLeftButtonDown="OnCompletionPick">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Left" Style="{StaticResource MonoText}" Text="{Binding Text}" VerticalAlignment="Center" />
+                  <TextBlock DockPanel.Dock="Left" Style="{StaticResource Muted}" Text="{Binding Detail}" Margin="10,0,0,0" VerticalAlignment="Center" />
+                  <TextBlock Style="{StaticResource Muted}" Text="{Binding Description}" Margin="10,0,0,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                </DockPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </Border>
+    </DataTemplate>
+
+    <!-- A rung being changed where it is drawn: quick inserts, comment, the ladder itself with a box over the operand being typed,
+         what is wrong with it, and its text when asked for. The ladder's keys and clicks are in MainWindow.LadderEdit.cs.
          No Delay on the text: Ctrl+Enter must keep the last character typed. -->
     <DataTemplate DataType="{x:Type vm:RungEditViewModel}">
       <Border Margin="4,6,12,6" Padding="10" CornerRadius="{DynamicResource corner-sm}" Background="{DynamicResource bg-2}"
@@ -232,12 +257,27 @@
         </Border.InputBindings>
         <StackPanel>
           <DockPanel Margin="0,0,0,6">
-            <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="Cancel" Command="{Binding CancelCommand}" ToolTip="Leave the rung as it was (Esc)" />
-            <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="Keep" Command="{Binding KeepCommand}" Margin="0,0,6,0"
+            <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="Cancel" Command="{Binding CancelCommand}" Visibility="{Binding IsOnItsOwn, Converter={StaticResource BoolToVisible}}" ToolTip="Leave the rung as it was (Esc)" />
+            <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="Keep" Command="{Binding KeepCommand}" Margin="0,0,6,0" Visibility="{Binding IsOnItsOwn, Converter={StaticResource BoolToVisible}}"
                     ToolTip="Put it in your drafts (Ctrl+Enter). Nothing reaches the export or Studio 5000 until you write or export the drafts." />
+            <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="Text" Focusable="False" Margin="0,0,12,0"
+                    Command="{Binding ToggleTextCommand}"
+                    ToolTip="Show or hide the rung as neutral text, as Studio 5000 stores it" />
             <TextBlock Style="{StaticResource PanelTitle}" Text="{Binding Title}" VerticalAlignment="Center" />
           </DockPanel>
-          <ItemsControl ItemsSource="{Binding Snippets}">
+          <WrapPanel>
+            <Button Style="{StaticResource SnippetButton}" Content="Branch" Focusable="False" Command="{Binding BranchCommand}"
+                    ToolTip="A branch around what is picked, or an empty one in a gap (Ctrl+B). Shift+click picks several." />
+            <Button Style="{StaticResource SnippetButton}" Content="+ Leg" Focusable="False" Command="{Binding AddLegCommand}"
+                    ToolTip="Another leg on the branch that is picked, or under the leg you are in" />
+            <Button Style="{StaticResource SnippetButton}" Content="Other..." Focusable="False" Command="{Binding OtherCommand}"
+                    ToolTip="Any instruction or Add-On, by name (Insert, or just type in a gap)" />
+            <Button Style="{StaticResource SnippetButton}" Content="Delete" Focusable="False" Command="{Binding DeleteCommand}"
+                    ToolTip="Take out what is picked, or the empty leg you are in (Del)" />
+            <Button Style="{StaticResource SnippetButton}" Content="Undo" Focusable="False" Command="{Binding UndoCommand}" ToolTip="Ctrl+Z" />
+            <Button Style="{StaticResource SnippetButton}" Content="Redo" Focusable="False" Command="{Binding RedoCommand}" ToolTip="Ctrl+Y" />
+          </WrapPanel>
+          <ItemsControl ItemsSource="{Binding Snippets}" Focusable="False">
             <ItemsControl.ItemsPanel>
               <ItemsPanelTemplate>
                 <WrapPanel />
@@ -251,13 +291,31 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-          <TextBox Style="{StaticResource MultiLineBox}" Text="{Binding Comment, UpdateSourceTrigger=PropertyChanged}" FontStyle="Italic"
+          <TextBox Style="{StaticResource MultiLineBox}" Text="{Binding Comment, UpdateSourceTrigger=PropertyChanged}" FontStyle="Italic" Visibility="{Binding IsOnItsOwn, Converter={StaticResource BoolToVisible}}"
                    Foreground="{DynamicResource good}" Margin="0,2,0,4" MaxHeight="120" ToolTip="Rung comment" />
-          <TextBox Style="{StaticResource RungBox}" Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}" Loaded="OnRungBoxLoaded"
-                   ToolTip="Neutral text, as Studio 5000 stores it: XIC(Start)[XIO(Stop),XIC(Run)]OTE(Run);" />
-          <ScrollViewer Style="{StaticResource SideScroll}" Margin="0,8,0,0">
-            <views:LadderRungView Style="{StaticResource LadderRung}" Text="{Binding Text}" Shapes="{Binding Shapes}" />
+          <ScrollViewer Style="{StaticResource SideScroll}" Margin="0,4,0,0" Focusable="False">
+            <Grid>
+              <views:LadderRungView x:Name="rungLadder" Style="{StaticResource LadderRung}" Text="{Binding Text}" Shapes="{Binding Shapes}" Selection="{Binding Selection}"
+                                    Describe="{Binding Describe}" Descriptions="{Binding Descriptions}"
+                                    Focusable="True" FocusVisualStyle="{x:Null}" Loaded="OnRungLadderLoaded" IsEnabled="{Binding CanEditLadder}"
+                                    MouseLeftButtonDown="OnRungLadderMouseDown" MouseRightButtonDown="OnRungLadderMouseDown" MouseRightButtonUp="OnRungLadderRightClick"
+                                    KeyDown="OnRungLadderKey" TextInput="OnRungLadderTyped" />
+              <!-- A Canvas asks for no room, so the box never widens the rung under it. -->
+              <Canvas>
+                <Popup x:Name="typingNames" DataContext="{Binding Typing.Completion}" IsOpen="{Binding IsOpen, Mode=OneWay}" PlacementTarget="{Binding ElementName=typingBox}"
+                       Placement="Bottom" StaysOpen="True" AllowsTransparency="True" PopupAnimation="None" Focusable="False">
+                  <ContentControl Content="{Binding}" Focusable="False" />
+                </Popup>
+                <TextBox x:Name="typingBox" Style="{StaticResource LadderTypingBox}" DataContext="{Binding Typing}" Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
+                         ToolTip="{Binding ToolTip}" Tag="{Binding ElementName=typingNames}" Visibility="Collapsed" DataContextChanged="OnTypingChanged"
+                         TextChanged="OnCompletionText" PreviewKeyDown="OnTypingKey" LostKeyboardFocus="OnTypingLeft" PreviewMouseDown="OnCompletionLeft" />
+              </Canvas>
+            </Grid>
           </ScrollViewer>
+          <TextBlock Text="{Binding Message}" TextWrapping="Wrap" Foreground="{DynamicResource warn}" Margin="0,6,0,0"
+                     Visibility="{Binding HasMessage, Converter={StaticResource BoolToVisible}}" />
+          <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="{Binding CanEditLadder, Converter={StaticResource BoolToVisible}}"
+                     Text="Click an instruction or a dot on the wire, then a button or a name: it goes there. Double-click or Enter changes a tag." />
           <ItemsControl ItemsSource="{Binding Problems}" Margin="0,6,0,0"
                         Visibility="{Binding HasProblems, Converter={StaticResource BoolToVisible}}">
             <ItemsControl.ItemTemplate>
@@ -266,6 +324,14 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
+          <Popup x:Name="rungNames" DataContext="{Binding Completion}" IsOpen="{Binding IsOpen, Mode=OneWay}" PlacementTarget="{Binding ElementName=rungText}"
+                 Placement="Bottom" StaysOpen="True" AllowsTransparency="True" PopupAnimation="None" Focusable="False">
+            <ContentControl Content="{Binding}" Focusable="False" />
+          </Popup>
+          <TextBox x:Name="rungText" Style="{StaticResource RungBox}" Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}" Loaded="OnRungBoxLoaded" Margin="0,8,0,0"
+                   Visibility="{Binding IsTextShown, Converter={StaticResource BoolToVisible}}" IsVisibleChanged="OnRungTextShown" SelectionChanged="OnRungTextCaret"
+                   Tag="{Binding ElementName=rungNames}" TextChanged="OnCompletionText" PreviewKeyDown="OnCompletionKey" LostKeyboardFocus="OnCompletionLeft" PreviewMouseDown="OnCompletionLeft"
+                   ToolTip="Names are suggested as you type: Tab or Enter puts one in, Ctrl+Space lists them all. Neutral text, as Studio 5000 stores it: XIC(Start)[XIO(Stop),XIC(Run)]OTE(Run);" />
         </StackPanel>
       </Border>
     </DataTemplate>
@@ -385,6 +451,9 @@
                   ToolTip="A rung number, a routine, a routine and a rung, an Add-On or a tag" />
         <MenuItem Header="_Back" Command="{Binding BackCommand}" InputGestureText="Alt+Left" />
         <MenuItem Header="_Forward" Command="{Binding ForwardCommand}" InputGestureText="Alt+Right" />
+        <MenuItem Header="Ne_xt open routine" Command="{Binding NextRoutineCommand}" InputGestureText="Ctrl+PgDn" />
+        <MenuItem Header="Previo_us open routine" Command="{Binding PreviousRoutineCommand}" InputGestureText="Ctrl+PgUp" />
+        <MenuItem Header="C_lose routine" Command="{Binding CloseRoutineCommand}" InputGestureText="Ctrl+W" ToolTip="Its edits stay in your drafts" />
         <Separator />
         <MenuItem Header="Go to where it is _written" Command="{Binding GoToWriterCommand}" InputGestureText="F12"
                   ToolTip="For the operand last clicked: the rung with its coil, or whatever writes it. Again goes to the next one." />
@@ -395,6 +464,8 @@
         <Separator />
         <MenuItem Header="Edit selected _rung" Command="{Binding EditHereCommand}" InputGestureText="F2"
                   ToolTip="Change it right where it is drawn" />
+        <MenuItem Header="Replace a ta_g..." Click="OnReplaceTag" IsEnabled="{Binding HasRoutine}" InputGestureText="Ctrl+H"
+                  ToolTip="Put one tag in the place of another, on a rung or all through this routine. Shows every change first." />
         <MenuItem Header="_Edit whole routine in Develop" Command="{Binding EditRoutineCommand}"
                   ToolTip="Open every rung of this routine in the Develop tab. To change one rung, double-click it on the Logic tab." />
         <MenuItem Header="_Discard edits" Command="{Binding DiscardEditsCommand}" Click="OnShowTab" Tag="5"
@@ -701,6 +772,74 @@
                   <TextBlock DockPanel.Dock="Left" Style="{StaticResource Muted}" Text="{Binding Kind}" Width="62" VerticalAlignment="Center" />
                   <TextBlock DockPanel.Dock="Left" Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" />
                   <TextBlock Style="{StaticResource Muted}" Text="{Binding Detail}" Margin="12,0,0,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                </DockPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </Border>
+
+      <!-- Ctrl+H: one tag in the place of another, with every rung it changes shown first. -->
+      <Border Grid.ColumnSpan="5" Panel.ZIndex="9" Style="{StaticResource Card}" Width="760" MaxHeight="560" Padding="12"
+              HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,24,0,0" DataContext="{Binding ReplaceTag}"
+              Visibility="{Binding IsOpen, Converter={StaticResource BoolToVisible}}">
+        <Border.InputBindings>
+          <KeyBinding Key="Escape" Command="{Binding CloseCommand}" />
+        </Border.InputBindings>
+        <DockPanel>
+          <Popup x:Name="ReplaceFromNames" DataContext="{Binding FromCompletion}" IsOpen="{Binding IsOpen, Mode=OneWay}" PlacementTarget="{Binding ElementName=ReplaceFromBox}"
+                 Placement="Bottom" StaysOpen="True" AllowsTransparency="True" PopupAnimation="None" Focusable="False">
+            <ContentControl Content="{Binding}" Focusable="False" />
+          </Popup>
+          <Popup x:Name="ReplaceToNames" DataContext="{Binding ToCompletion}" IsOpen="{Binding IsOpen, Mode=OneWay}" PlacementTarget="{Binding ElementName=ReplaceToBox}"
+                 Placement="Bottom" StaysOpen="True" AllowsTransparency="True" PopupAnimation="None" Focusable="False">
+            <ContentControl Content="{Binding}" Focusable="False" />
+          </Popup>
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource PanelTitle}" Text="Replace a tag" Margin="0,0,0,8" />
+          <Grid DockPanel.Dock="Top">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="12" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+              <TextBlock Style="{StaticResource FieldLabel}" Text="Replace" />
+              <TextBox x:Name="ReplaceFromBox" Text="{Binding From, UpdateSourceTrigger=PropertyChanged}" FontFamily="{DynamicResource mono}"
+                       Tag="{Binding ElementName=ReplaceFromNames}" TextChanged="OnCompletionText" PreviewKeyDown="OnCompletionKey" LostKeyboardFocus="OnCompletionLeft" PreviewMouseDown="OnCompletionLeft"
+                       ToolTip="A tag takes its members with it: M101 also replaces M101.Run" />
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+              <TextBlock Style="{StaticResource FieldLabel}" Text="With" />
+              <TextBox x:Name="ReplaceToBox" Text="{Binding To, UpdateSourceTrigger=PropertyChanged}" FontFamily="{DynamicResource mono}"
+                       Tag="{Binding ElementName=ReplaceToNames}" TextChanged="OnCompletionText" PreviewKeyDown="OnCompletionKey" LostKeyboardFocus="OnCompletionLeft" PreviewMouseDown="OnCompletionLeft" />
+            </StackPanel>
+          </Grid>
+          <DockPanel DockPanel.Dock="Top" Margin="0,8,0,8">
+            <RadioButton DockPanel.Dock="Left" Style="{StaticResource SegmentToggle}" Tag="first" Content="Whole routine" GroupName="ReplaceWhere"
+                         IsChecked="{Binding WholeRoutine, Mode=TwoWay}" />
+            <RadioButton DockPanel.Dock="Left" Style="{StaticResource SegmentToggle}" Tag="last" Content="{Binding RungText}" GroupName="ReplaceWhere"
+                         IsChecked="{Binding ThisRung, Mode=TwoWay}" IsEnabled="{Binding HasRung}" />
+            <TextBlock Style="{StaticResource Muted}" Text="{Binding Summary}" Margin="12,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          </DockPanel>
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource MutedWarning}" Text="{Binding Warning}" TextWrapping="Wrap" Margin="0,0,0,8"
+                     Visibility="{Binding HasWarning, Converter={StaticResource BoolToVisible}}" />
+          <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="Cancel" Command="{Binding CloseCommand}" />
+            <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="Replace" Command="{Binding ReplaceCommand}" Margin="0,0,6,0" />
+            <TextBlock Style="{StaticResource Muted}" Text="Changes the ticked rungs in your drafts, as one step you can take back." VerticalAlignment="Center" />
+          </DockPanel>
+          <ListBox Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource PlainListItem}" ItemsSource="{Binding Rows}">
+            <ListBox.ItemTemplate>
+              <DataTemplate DataType="{x:Type vm:ReplaceRowViewModel}">
+                <DockPanel Margin="0,2">
+                  <CheckBox DockPanel.Dock="Left" IsChecked="{Binding IsIncluded, Mode=TwoWay}" IsEnabled="{Binding IsReady}" VerticalAlignment="Top" />
+                  <TextBlock DockPanel.Dock="Left" Style="{StaticResource MonoText}" Text="{Binding Index}" Foreground="{DynamicResource txt-2}" Width="44"
+                             TextAlignment="Right" Margin="0,0,10,0" />
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource MonoText}" Text="{Binding Before}" Foreground="{DynamicResource txt-2}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource MonoText}" Text="{Binding After}" TextWrapping="Wrap"
+                               Visibility="{Binding IsReady, Converter={StaticResource BoolToVisible}}" />
+                  </StackPanel>
                 </DockPanel>
               </DataTemplate>
             </ListBox.ItemTemplate>
@@ -1126,6 +1265,29 @@
           <!-- ======================================================== logic -->
           <TabItem Header="Logic">
             <DockPanel Margin="0,8,0,0">
+              <!-- The routines that are open, once there is more than one. Each comes back where it was left. -->
+              <ItemsControl DockPanel.Dock="Top" Margin="6,0,6,8" Focusable="False" ItemsSource="{Binding OpenRoutines}"
+                            Visibility="{Binding HasSeveralRoutines, Converter={StaticResource BoolToVisible}}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <WrapPanel />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="{x:Type vm:OpenRoutineViewModel}">
+                    <Border Style="{StaticResource RoutineTab}" MouseDown="OnRoutineTabMouseDown" MouseRightButtonUp="OnRoutineTabRightClick" ToolTip="Middle-click or Ctrl+W closes it; Ctrl+PgUp and Ctrl+PgDn go along the tabs">
+                      <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
+                        <Button Style="{StaticResource ToolButton}" Padding="4,0" Margin="6,0,0,0" Height="18" Focusable="False" VerticalAlignment="Center" ToolTip="Close"
+                                Command="{Binding DataContext.CloseRoutineCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding}">
+                          <TextBlock Style="{StaticResource Glyph}" FontSize="8" Text="&#xE711;" />
+                        </Button>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
               <DockPanel DockPanel.Dock="Top" Margin="6,0,6,10">
                 <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="Ask Claude" Margin="6,0,0,0"
                         Command="{Binding Assistant.AskCommand}" CommandParameter="Explain the routine I have open: what it does, what drives its outputs, and anything that looks wrong."
@@ -1319,7 +1481,7 @@
                             <TextBlock Text="{Binding Comment}" FontStyle="Italic" Foreground="{DynamicResource good}" TextWrapping="Wrap"
                                        Margin="4,0,12,4" MaxWidth="900" HorizontalAlignment="Left"
                                        Visibility="{Binding HasComment, Converter={StaticResource BoolToVisible}}" />
-                            <ScrollViewer Style="{StaticResource SideScroll}" Margin="0,0,8,0">
+                            <ScrollViewer Style="{StaticResource SideScroll}" Margin="0,0,8,0" Visibility="{Binding IsDrawn, Converter={StaticResource BoolToVisible}}">
                               <views:LadderRungView Style="{StaticResource LadderRung}"
                                                     Text="{Binding RungText}"
                                                     Line="{Binding}"
@@ -1546,20 +1708,6 @@
                         <Button Style="{StaticResource SmallButton}" Content="Down" Command="{Binding MoveDownCommand}" />
                         <Button Style="{StaticResource SmallButton}" Content="Delete" Command="{Binding RemoveCommand}" Margin="0,0,14,0" />
                       </StackPanel>
-                      <ItemsControl x:Name="Snippets" ItemsSource="{Binding Snippets}" VerticalAlignment="Top">
-                        <ItemsControl.ItemsPanel>
-                          <ItemsPanelTemplate>
-                            <WrapPanel />
-                          </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                          <DataTemplate DataType="{x:Type dev:SnippetViewModel}">
-                            <Button Style="{StaticResource SnippetButton}" Content="{Binding Label}" ToolTip="{Binding ToolTip}"
-                                    Command="{Binding DataContext.InsertSnippetCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                    CommandParameter="{Binding Text}" />
-                          </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                      </ItemsControl>
                     </DockPanel>
 
                     <ListBox Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource RungListItem}"
@@ -1579,9 +1727,11 @@
                             <StackPanel Grid.Column="1">
                               <TextBox Text="{Binding Comment, UpdateSourceTrigger=LostFocus}" FontStyle="Italic"
                                        Foreground="{DynamicResource good}" Margin="0,0,0,4" ToolTip="Rung comment" />
-                              <TextBox Style="{StaticResource RungBox}" Text="{Binding Text, UpdateSourceTrigger=PropertyChanged, Delay=250}"
-                                       ToolTip="Neutral text, as Studio 5000 stores it: XIC(Start)[XIO(Stop),XIC(Run)]OTE(Run);" />
-                              <views:LadderRungView Style="{StaticResource LadderRung}" Text="{Binding Text}" Shapes="{Binding Shapes}" Margin="0,6,0,0" />
+                              <!-- Drawn plain until it is selected; then the same editor as on the Logic tab, changing the draft as it goes. -->
+                              <ScrollViewer Style="{StaticResource SideScroll}" Margin="0,6,0,0" Focusable="False" Visibility="{Binding IsPlain, Converter={StaticResource BoolToVisible}}">
+                                <views:LadderRungView Style="{StaticResource LadderRung}" Text="{Binding Text}" Shapes="{Binding Shapes}" MouseLeftButtonDown="OnDraftRungMouseDown" />
+                              </ScrollViewer>
+                              <ContentControl Content="{Binding Edit}" Focusable="False" />
                               <ItemsControl ItemsSource="{Binding Problems}" Margin="0,4,0,0"
                                             Visibility="{Binding HasProblems, Converter={StaticResource BoolToVisible}}">
                                 <ItemsControl.ItemTemplate>

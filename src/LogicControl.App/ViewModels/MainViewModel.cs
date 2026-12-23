@@ -775,11 +775,17 @@ public sealed partial class MainViewModel : ObservableObject
         SelectedTag = null;
         SelectedModule = null;
 
-        // Open the main routine of the first scheduled program, so the logic tab is never blank.
-        RoutineInfo? first = FirstRoutine(analysis.Project);
-        if (first is not null)
+        // The one that was on screen, when this is the same controller read again. Otherwise the main
+        // routine of the first scheduled program, so the logic tab is never blank.
+        OpenRoutineViewModel? left = OpenRoutines.MaxBy(r => r.Used);
+        if ((left?.Routine ?? FirstRoutine(analysis.Project)) is { } first)
         {
             Routine = ViewOf(first);
+            if (left is not null)
+            {
+                _routine!.Highlight(left.Location);
+                TopLineRequested?.Invoke(this, left.Top);
+            }
         }
 
         ApplyFilter();

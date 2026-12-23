@@ -57,15 +57,18 @@ public static class LadderLayout
         IReadOnlyList<LadderNode> items = rung.Root.Items;
         for (int i = 0; i < items.Count; i++)
         {
+            double gap = x;
             if (i == split && extra > 0)
             {
                 wires.Add(new LadderWire(x, wireY, x + extra, wireY, net));
                 x += extra;
             }
 
+            context.Spots.Add(new LadderSpot(rung.Root.SpotAt(i), gap, wireY, i == 0 ? 0 : gap, x));
             x = context.Arrange(items[i], x, wireY, wires, elements, ref net);
         }
 
+        double last = x;
         if (items.Count == 0)
         {
             // An empty rung is still a wire from rail to rail.
@@ -81,8 +84,11 @@ public static class LadderLayout
 
         wires.Add(new LadderWire(x, wireY, x + m.RailInset, wireY, net));
         double right = x + m.RailInset;
+        context.Spots.Add(items.Count == 0
+            ? new LadderSpot(rung.Root.SpotAt(0), right / 2, wireY, 0, right)
+            : new LadderSpot(rung.Root.SpotAt(items.Count), last, wireY, last, right));
 
-        return new LadderDiagram(right, height, wireY, wires, elements);
+        return new LadderDiagram(right, height, wireY, wires, elements) { Spots = context.Spots, Branches = context.Branches };
     }
 
     /// <summary>Breaks a description into lines no wider than <paramref name="width"/>; what does not fit in <paramref name="most"/> of them ends in "...".</summary>
@@ -155,6 +161,10 @@ public static class LadderLayout
         private readonly Dictionary<Instruction, IReadOnlyList<string>[]> _described = new(ReferenceEqualityComparer.Instance);
 
         private int _nets;
+
+        public List<LadderSpot> Spots { get; } = [];
+
+        public List<LadderBranchArea> Branches { get; } = [];
 
         public LadderMetrics Metrics { get; } = metrics;
 
@@ -290,7 +300,7 @@ public static class LadderLayout
             if (node is LadderInstruction li)
             {
                 net = ++_nets;
-                elements.Add(Element(li.Instruction, x, wireY, size) with { NetIn = before, NetOut = net });
+                elements.Add(Element(li.Instruction, x, wireY, size) with { NetIn = before, NetOut = net, End = li.End });
                 return x + size.Width;
             }
 
@@ -320,9 +330,14 @@ public static class LadderLayout
                     wires.Add(new LadderWire(end, legWire, right, legWire, legNet));
                 }
 
+                Spots.Add(leg.Items.Count == 0
+                    ? new LadderSpot(leg.SpotAt(0), (left + right) / 2, legWire, left, right)
+                    : new LadderSpot(leg.SpotAt(leg.Items.Count), end, legWire, end, right));
+
                 lastWire = legWire;
             }
 
+            Branches.Add(new LadderBranchArea(branch.Start, branch.End, new LadderRect(left, wireY, right - left, lastWire - wireY)));
             net = ++_nets;
             wires.Add(new LadderWire(right, wireY, x + size.Width, wireY, net));
             if (lastWire > wireY)
@@ -343,6 +358,7 @@ public static class LadderLayout
 
             foreach (LadderNode node in series.Items)
             {
+                Spots.Add(new LadderSpot(node.Start, x, wireY, x, x));
                 x = Arrange(node, x, wireY, wires, elements, ref net);
             }
 
@@ -505,6 +521,11 @@ public sealed record LadderDiagram(
     IReadOnlyList<LadderWire> Wires,
     IReadOnlyList<LadderElement> Elements)
 {
+    /// <summary>Every gap something can be put in.</summary>
+    public IReadOnlyList<LadderSpot> Spots { get; init; } = [];
+
+    public IReadOnlyList<LadderBranchArea> Branches { get; init; } = [];
+
     /// <summary>The element under a point, for clicks and tooltips.</summary>
     public LadderElement? HitTest(double x, double y) =>
         Elements.FirstOrDefault(e => e.Bounds.Contains(x, y));
@@ -520,6 +541,16 @@ public readonly record struct LadderRect(double X, double Y, double Width, doubl
 
     public bool Contains(double x, double y) => x >= X && x <= Right && y >= Y && y <= Bottom;
 }
+
+/// <summary>
+/// A gap on the diagram: between two elements, beside a rail, or all of an empty leg.
+/// <see cref="Position"/> is its place in the rung's text (<see cref="LadderSeries.SpotAt"/>);
+/// <see cref="From"/> to <see cref="To"/> is the bare wire it owns, and <see cref="X"/> where it is marked.
+/// </summary>
+public readonly record struct LadderSpot(int Position, double X, double WireY, double From, double To);
+
+/// <summary>A branch on the diagram, and its stretch of the text. The sides of <see cref="Bounds"/> are its two vertical wires.</summary>
+public readonly record struct LadderBranchArea(int Start, int End, LadderRect Bounds);
 
 /// <summary>A straight wire, horizontal or vertical, and the net it is part of (<see cref="LadderNets"/>).</summary>
 public readonly record struct LadderWire(double X1, double Y1, double X2, double Y2, int Net = 0);
@@ -540,6 +571,9 @@ public sealed record LadderElement(
     string? Glyph,
     IReadOnlyList<LadderBoxRow> Rows)
 {
+    /// <summary>Where the instruction ends in the rung's text.</summary>
+    public int End { get; init; }
+
     /// <summary>The nets either side of it (<see cref="LadderNets"/>).</summary>
     public int NetIn { get; init; }
 

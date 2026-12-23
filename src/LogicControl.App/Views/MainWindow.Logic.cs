@@ -51,9 +51,34 @@ public partial class MainWindow
             vm.SelectedTab = MainViewModel.LogicTab;
             vm.Test.ToggleCommand.Execute(null);
         });
+        Bind(Key.H, ModifierKeys.Control, vm =>
+        {
+            if (vm.SelectedTab == MainViewModel.LogicTab)
+            {
+                ShowReplace(null);
+            }
+        });
         Bind(Key.D, ModifierKeys.Control, vm => vm.ShowDescriptions = !vm.ShowDescriptions);
         Bind(Key.F8, ModifierKeys.None, vm => RunIfAble(vm.Test.RunCommand));
         Bind(Key.F9, ModifierKeys.None, vm => RunIfAble(vm.Test.ScanCommand));
+
+        // On the way down: scrolling would take these keys first.
+        PreviewKeyDown += (_, e) =>
+        {
+            if (Keyboard.Modifiers == ModifierKeys.Control && ViewModel is { HasProject: true, SelectedTab: MainViewModel.LogicTab } vm
+                && e.Key is Key.PageUp or Key.PageDown or Key.W)
+            {
+                e.Handled = true;
+                if (e.Key == Key.W)
+                {
+                    vm.CloseRoutineCommand.Execute(null);
+                }
+                else
+                {
+                    RunIfAble(e.Key == Key.PageUp ? vm.PreviousRoutineCommand : vm.NextRoutineCommand);
+                }
+            }
+        };
 
         PreviewMouseDown += (_, e) =>
         {
@@ -101,6 +126,42 @@ public partial class MainWindow
         if (e.OriginalSource is DependencyObject at && ItemsControl.ContainerFromElement(GoToList, at) is ListBoxItem)
         {
             ViewModel?.GoTo.Go();
+        }
+    }
+
+    // ------------------------------------------------------------------ open routines
+
+    private void OnRoutineTabMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: OpenRoutineViewModel tab } || ViewModel is not { } vm)
+        {
+            return;
+        }
+
+        switch (e.ChangedButton)
+        {
+            case MouseButton.Left:
+                vm.ShowRoutineCommand.Execute(tab);
+                e.Handled = true;
+                break;
+            case MouseButton.Middle:
+                vm.CloseRoutineCommand.Execute(tab);
+                e.Handled = true;
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void OnRoutineTabRightClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: OpenRoutineViewModel tab } at && ViewModel is { } vm)
+        {
+            var menu = new ContextMenu { PlacementTarget = at };
+            Add(menu, "Close", () => vm.CloseRoutineCommand.Execute(tab), "Middle click");
+            Add(menu, "Close the others", () => vm.CloseOtherRoutinesCommand.Execute(tab));
+            menu.IsOpen = true;
+            e.Handled = true;
         }
     }
 
@@ -331,10 +392,10 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>Puts the caret in the rung's text as its editor opens.</summary>
+    /// <summary>Puts the caret in the rung's text as its editor opens, when there is no ladder to edit instead.</summary>
     private void OnRungBoxLoaded(object sender, RoutedEventArgs e)
     {
-        if (sender is TextBox box)
+        if (sender is TextBox { DataContext: RungEditViewModel { CanEditLadder: false } } box)
         {
             Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
             {
@@ -437,6 +498,10 @@ public partial class MainWindow
                 vm.Search.Search();
             });
             Add(menu, "Copy name", () => Copy(operand));
+            if (vm.CanChange(line) && TagReplace.IsTag(operand))
+            {
+                Add(menu, $"Replace {operand}...", () => ShowReplace(operand), "Ctrl+H");
+            }
         }
 
         if (target.Instruction is { } instruction && vm.CanChange(line))

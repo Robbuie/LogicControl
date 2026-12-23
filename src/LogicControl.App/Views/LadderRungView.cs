@@ -22,6 +22,9 @@ namespace LogicControl.App.Views;
 /// <see cref="LadderTarget"/>; with Ctrl held it runs <see cref="WriterCommand"/>. Hovering shows
 /// what the instruction and the operand are, and <see cref="MarkedOperand"/> is drawn marked
 /// wherever it appears, so a signal can be followed down a routine by eye.</para>
+///
+/// <para>With a <see cref="Selection"/> the rung is being edited: what is picked and the gaps things
+/// can go in are drawn, and <see cref="Pick"/> says what a click means. The window makes the change.</para>
 /// </summary>
 public sealed class LadderRungView : FrameworkElement
 {
@@ -79,7 +82,10 @@ public sealed class LadderRungView : FrameworkElement
 
     public static readonly DependencyProperty FontSizeProperty = Register(nameof(FontSize), typeof(double), 12.0, measure: true);
 
+    public static readonly DependencyProperty SelectionProperty = Register(nameof(Selection), typeof(LadderSelection?), null);
+
     private LadderDiagram? _diagram;
+    private LadderSelection? _hoverPick;
     private LadderRung? _rung;
     private double _laidOutWidth = -1;
     private LadderElement? _hover;
@@ -160,6 +166,9 @@ public sealed class LadderRungView : FrameworkElement
 
     /// <summary>Forces, and what a test cannot run.</summary>
     public Brush WarnBrush { get => (Brush)GetValue(WarnBrushProperty); set => SetValue(WarnBrushProperty, value); }
+
+    /// <summary>What is picked while the rung is edited; null everywhere else.</summary>
+    public LadderSelection? Selection { get => (LadderSelection?)GetValue(SelectionProperty); set => SetValue(SelectionProperty, value); }
 
     public Brush MarkFill { get => (Brush)GetValue(MarkFillProperty); set => SetValue(MarkFillProperty, value); }
 
@@ -261,6 +270,7 @@ public sealed class LadderRungView : FrameworkElement
             dc.DrawLine(WireOf(w.Net), new Point(w.X1, w.Y1), new Point(Math.Min(w.X2, right), w.Y2));
         }
 
+        DrawGaps(dc, d);
         foreach (LadderElement e in d.Elements)
         {
             if (!e.IsBox && IsMarked(e.Label))
@@ -306,6 +316,7 @@ public sealed class LadderRungView : FrameworkElement
             }
         }
 
+        DrawSelection(dc, d);
         if (_rung is { IsValid: false } rung)
         {
             double y = d.Height + 2;
@@ -315,6 +326,102 @@ public sealed class LadderRungView : FrameworkElement
                 dc.DrawText(text, new Point(14, y));
                 y += FontSize + 6;
             }
+        }
+    }
+
+    // ------------------------------------------------------------------ editing
+
+    /// <summary>The diagram as it is on screen now.</summary>
+    public LadderDiagram Diagram => Layout(ActualWidth);
+
+    /// <summary>What a click here would pick.</summary>
+    public LadderSelection? Pick(Point at) => LadderPlaces.Pick(Diagram, at.X, at.Y);
+
+    /// <summary>Where a box to type in goes: over the operand, or on the gap.</summary>
+    public Rect TypingRect(LadderSelection at)
+    {
+        LadderMetrics m = LadderMetrics.Default;
+        if (at.IsSpot)
+        {
+            LadderSpot spot = Diagram.Spots.FirstOrDefault(s => s.Position == at.Start);
+            return new Rect(spot.X, spot.WireY - m.BoxRowHeight / 2, 0, m.BoxRowHeight);
+        }
+
+        if (Diagram.Elements.FirstOrDefault(e => e.Instruction.Position == at.Start) is not { } element)
+        {
+            return new Rect(0, 0, 0, m.BoxRowHeight);
+        }
+
+        LadderRect s = element.Symbol;
+        if (element.IsBox && element.Rows.FirstOrDefault(r => r.Index == at.Operand) is { } row)
+        {
+            double name = m.BoxPad + MeasureText(row.Name) + m.BoxColumnGap / 2;
+            return new Rect(s.X + name, s.Y + row.Top, Math.Max(0, s.Width - name), m.BoxRowHeight);
+        }
+
+        double label = MeasureText(element.Label);
+        return new Rect((s.X + s.Right - label) / 2, s.Y - m.LabelHeight, label, m.LabelHeight);
+    }
+
+    /// <summary>A dot on every gap, so that it can be seen where things go.</summary>
+    private void DrawGaps(DrawingContext dc, LadderDiagram d)
+    {
+        if (Selection is null)
+        {
+            return;
+        }
+
+        foreach (LadderSpot s in d.Spots)
+        {
+            dc.DrawEllipse(MutedBrush, null, new Point(s.X, s.WireY), 2.4, 2.4);
+        }
+
+        if (_hoverPick is { IsSpot: true } over && d.Spots.FirstOrDefault(s => s.Position == over.Start) is { To: > 0 } spot)
+        {
+            dc.DrawEllipse(null, new Pen(AccentBrush, 1.4), new Point(spot.X, spot.WireY), 5, 5);
+        }
+    }
+
+    private void DrawSelection(DrawingContext dc, LadderDiagram d)
+    {
+        if (Selection is not { } picked || _rung is not { IsValid: true })
+        {
+            return;
+        }
+
+        var pen = new Pen(AccentBrush, 1.8);
+        if (picked.IsSpot)
+        {
+            LadderSpot? found = d.Spots.Where(s => s.Position == picked.Start).Select(s => (LadderSpot?)s).FirstOrDefault();
+            if (found is { } spot)
+            {
+                dc.DrawRoundedRectangle(AccentBrush, null, new Rect(spot.X - 2, spot.WireY - 12, 4, 24), 2, 2);
+            }
+
+            return;
+        }
+
+        Rect around = System.Windows.Rect.Empty;
+        foreach (LadderElement e in d.Elements.Where(e => e.Instruction.Position >= picked.Start && e.End <= picked.End))
+        {
+            around.Union(Outline(e));
+        }
+
+        foreach (LadderBranchArea b in d.Branches.Where(b => b.Start >= picked.Start && b.End <= picked.End))
+        {
+            around.Union(Rect(b.Bounds));
+        }
+
+        if (around.IsEmpty)
+        {
+            return;
+        }
+
+        dc.DrawRoundedRectangle(null, pen, around, 4, 4);
+        if (picked.Operand >= 0 && d.Elements.FirstOrDefault(e => e.IsBox && e.Instruction.Position == picked.Start) is { } box
+            && box.Rows.FirstOrDefault(r => r.Index == picked.Operand) is { } row)
+        {
+            dc.DrawRectangle(null, new Pen(AccentBrush, 1), new Rect(box.Symbol.X + 3, box.Symbol.Y + row.Top, Math.Max(0, box.Symbol.Width - 6), LadderMetrics.Default.BoxRowHeight));
         }
     }
 
@@ -488,6 +595,12 @@ public sealed class LadderRungView : FrameworkElement
         Point p = e.GetPosition(this);
         LadderElement? hit = _diagram?.HitTest(p.X, p.Y);
         LadderBoxRow? row = hit is { IsBox: true } ? RowAt(hit, p.Y) : null;
+        LadderSelection? pick = Selection is null ? null : Pick(p);
+        if (pick != _hoverPick)
+        {
+            _hoverPick = pick;
+            InvalidateVisual();
+        }
 
         if (!ReferenceEquals(hit, _hover) || !ReferenceEquals(row, _hoverRow))
         {
@@ -503,6 +616,12 @@ public sealed class LadderRungView : FrameworkElement
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e);
+        if (_hoverPick is not null)
+        {
+            _hoverPick = null;
+            InvalidateVisual();
+        }
+
         if (_hover is not null)
         {
             _hover = null;
@@ -602,7 +721,7 @@ public sealed class LadderRungView : FrameworkElement
 
             // A virtualised list recycles a row for another rung; that rung starts at its left
             // rail, not wherever the last one was scrolled sideways to.
-            if (VisualTreeHelper.GetParent(view) is FrameworkElement { TemplatedParent: ScrollViewer scroller })
+            if (view.Selection is null && VisualTreeHelper.GetParent(view) is FrameworkElement { TemplatedParent: ScrollViewer scroller })
             {
                 scroller.ScrollToHorizontalOffset(0);
             }
@@ -612,6 +731,7 @@ public sealed class LadderRungView : FrameworkElement
             || e.Property == FontSizeProperty)
         {
             view._diagram = null;
+            view._hoverPick = null;
             view._hover = null;
             view._hoverRow = null;
         }

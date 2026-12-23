@@ -134,13 +134,6 @@ public class DevelopViewModelTests
         Assert.False(d.CanMerge);
     }
 
-    [Theory]
-    [InlineData("XIC(?)OTE(?);", "XIO(Stop)", "XIO(Stop);")]
-    [InlineData("XIC(Start)OTE(Run);", "XIO(Stop)", "XIC(Start)XIO(Stop)OTE(Run);")]
-    [InlineData("XIC(Start)OTE(Run);", "TON(?,1000,0)", "XIC(Start)OTE(Run)TON(?,1000,0);")]
-    public void SnippetsGoWhereALadderEditorWouldPutThem(string rung, string snippet, string expected) =>
-        Assert.Equal(expected, RungListViewModel.SnippetInsert(rung, snippet));
-
     [Fact]
     public void ASavedSetOpensAsItWasSaved()
     {

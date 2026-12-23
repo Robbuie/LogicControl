@@ -249,6 +249,22 @@ public sealed class LogicReferences
     }
 
     /// <summary>
+    /// The I/O points somebody has used or named, whole - <c>Local:1:I.Data.3</c>. No tag declares
+    /// them, so these are the ones there is reason to offer.
+    /// </summary>
+    public IReadOnlyList<string> Points => _points ??=
+    [
+        .. _xref.Uses.Where(u => u.Key.Contains(':', StringComparison.Ordinal))
+            .SelectMany(u => u.Value.SelectMany(x => TagReference.FullNames(x.Routine == "(alias)" ? _tags.GetValueOrDefault(x.Operand)?.AliasFor : x.Operand)))
+            .Select(s => s.Path)
+            .Concat(_moduleComments.SelectMany(m => m.Value.Keys.Select(k => m.Key + k)))
+            .Where(p => p.Contains(':', StringComparison.Ordinal))
+            .Distinct(StringComparer.OrdinalIgnoreCase),
+    ];
+
+    private IReadOnlyList<string>? _points;
+
+    /// <summary>
     /// The nearest description there is. First one on exactly this: the tag's own comment on the
     /// member, or its data type's. Then, step by step, on what it is part of. At each step an alias's
     /// own comes before that of what it stands for.
@@ -257,13 +273,13 @@ public sealed class LogicReferences
     {
         Address target = Follow(own);
         bool alias = !Same(target.Key, own.Key);
-        List<string> steps = Steps(target.Rest);
+        List<string> steps = TagReference.Steps(target.Rest);
 
         // An alias stands for a part already: the last steps of the target are the ones it was asked with.
-        int asked = Steps(own.Rest).Count;
+        int asked = TagReference.Steps(own.Rest).Count;
         for (int up = 0; up <= steps.Count; up++)
         {
-            if (up <= asked && Exactly(own.Key, Steps(own.Rest)[..^up]) is { } mine)
+            if (up <= asked && Exactly(own.Key, TagReference.Steps(own.Rest)[..^up]) is { } mine)
             {
                 return mine;
             }
@@ -327,31 +343,6 @@ public sealed class LogicReferences
         }
 
         return text;
-    }
-
-    /// <summary>".Station[Idx.X].Ready" as ".Station", "[Idx.X]", ".Ready".</summary>
-    private static List<string> Steps(string rest)
-    {
-        var steps = new List<string>();
-        int start = 0;
-        int depth = 0;
-        for (int i = 0; i < rest.Length; i++)
-        {
-            if (depth == 0 && i > start && rest[i] is ('.' or '['))
-            {
-                steps.Add(rest[start..i]);
-                start = i;
-            }
-
-            depth += rest[i] switch { '[' => 1, ']' => -1, _ => 0 };
-        }
-
-        if (start < rest.Length)
-        {
-            steps.Add(rest[start..]);
-        }
-
-        return steps;
     }
 
     private string Text(Address at) => (_tags.GetValueOrDefault(at.Key)?.Name ?? at.Key) + at.Rest;

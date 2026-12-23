@@ -550,6 +550,10 @@ public sealed class RungScope
     private readonly Func<string, bool> _routineExists;
     private readonly DraftContext _context;
 
+    private Func<IEnumerable<(string Name, string? Type)>> _tags = () => [];
+    private Func<string, string?> _alias = _ => null;
+    private Func<IEnumerable<string>> _routines = () => [];
+
     private RungScope(DraftContext context, string where, Func<string, (bool, string?)> find, Func<string, bool> routineExists)
     {
         _context = context;
@@ -568,7 +572,12 @@ public sealed class RungScope
             context,
             $"in program {program} or at controller scope",
             name => context.TryFindTag(program, name, out string? type) ? (true, type) : (false, null),
-            routine => context.RoutineExists(program, routine));
+            routine => context.RoutineExists(program, routine))
+        {
+            _tags = () => context.TagsIn(program),
+            _alias = name => context.AliasOf(program, name),
+            _routines = () => context.RoutinesOf(program),
+        };
     }
 
     public static RungScope ForAoi(DraftContext context, AoiDraft aoi)
@@ -596,8 +605,26 @@ public sealed class RungScope
             context,
             $"as a parameter or local tag of {aoi.Name}",
             name => names.TryGetValue(name, out string? type) ? (true, type) : (false, null),
-            _ => false);
+            _ => false)
+        {
+            _tags = () => names.Select(n => (n.Key, (string?)n.Value)),
+        };
     }
+
+    /// <summary>Every tag the rung can use, with its type; an alias has none.</summary>
+    public IEnumerable<(string Name, string? Type)> Tags => _tags();
+
+    /// <summary>The routines a JSR here can call.</summary>
+    public IEnumerable<string> Routines => _routines();
+
+    /// <summary>The Add-Ons there are, as instructions.</summary>
+    public IEnumerable<InstructionShape> AddOns => _context.AoiNames.Select(_context.ShapeOf).OfType<InstructionShape>();
+
+    /// <summary>What an alias stands for, or null when the tag is not one.</summary>
+    public string? AliasOf(string name) => _alias(name);
+
+    /// <summary>The type of a member, or null when it is not known.</summary>
+    public string? MemberType(string? type, string member) => _context.MemberType(type, member);
 
     public InstructionShape? ShapeOf(string mnemonic) => _context.ShapeOf(mnemonic);
 

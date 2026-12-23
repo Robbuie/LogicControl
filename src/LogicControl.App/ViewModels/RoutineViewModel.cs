@@ -234,8 +234,17 @@ public sealed class LogicLineViewModel(string number, string? comment, IReadOnly
     public RungEditViewModel? Edit
     {
         get => _edit;
-        set => SetProperty(ref _edit, value);
+        set
+        {
+            if (SetProperty(ref _edit, value))
+            {
+                OnPropertyChanged(nameof(IsDrawn));
+            }
+        }
     }
+
+    /// <summary>The rung itself is drawn: not while its edit, which draws it too, stands in its place.</summary>
+    public bool IsDrawn => _edit is null or { IsNew: true };
 
     /// <summary>The rung's neutral text, or null for a structured text line.</summary>
     public string? RungText { get; } = rungText;

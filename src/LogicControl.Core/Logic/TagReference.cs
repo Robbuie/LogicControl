@@ -151,7 +151,7 @@ public static class TagReference
     }
 
     /// <summary>"Rack[2,Idx].Data.3" as "Rack", "[2,Idx]", ".Data", ".3".</summary>
-    private static List<string> Steps(string path)
+    internal static List<string> Steps(string path)
     {
         var steps = new List<string>();
         int start = 0, depth = 0;

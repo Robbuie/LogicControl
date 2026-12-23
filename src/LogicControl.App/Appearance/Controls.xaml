@@ -1710,6 +1710,32 @@
     <Setter Property="MinHeight" Value="{DynamicResource field-h}" />
   </Style>
 
+  <!-- A routine open on the Logic tab. -->
+  <Style x:Key="RoutineTab" TargetType="Border">
+    <Setter Property="Background" Value="{DynamicResource bg-1}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource bg-4}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource corner-sm}" />
+    <Setter Property="Padding" Value="10,3,4,3" />
+    <Setter Property="Margin" Value="0,0,4,4" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+        <Setter Property="Background" Value="{DynamicResource bg-3}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource accent-line}" />
+      </DataTrigger>
+    </Style.Triggers>
+  </Style>
+
+  <!-- Over the operand being typed on the ladder: as tall as a box row, so it sits where the name was. -->
+  <Style x:Key="LadderTypingBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+    <Setter Property="FontFamily" Value="{DynamicResource mono}" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Height" Value="24" />
+    <Setter Property="Padding" Value="4,0" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
   <Style x:Key="FieldLabel" TargetType="TextBlock" BasedOn="{StaticResource Muted}">
     <Setter Property="Margin" Value="0,0,0,3" />
   </Style>

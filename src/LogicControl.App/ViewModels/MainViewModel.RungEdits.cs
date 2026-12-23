@@ -35,8 +35,54 @@ public sealed partial class MainViewModel
     /// <summary>Puts one rung back as the project has it.</summary>
     public RelayParameterCommand RestoreRungCommand { get; private set; } = null!;
 
+    /// <summary>Ctrl+H: one tag in the place of another.</summary>
+    public ReplaceTagViewModel ReplaceTag { get; private set; } = null!;
+
+    /// <summary>Opens the replace box, with what was typed on a rung kept first so that it is looked through too.</summary>
+    public void OpenReplace(string? operand)
+    {
+        KeepRungEdit();
+        if (!CanEditHere)
+        {
+            LogicMessage = _routine is null ? null
+                : _routine.IsLadder ? "This version cannot be changed. Untick Show original to replace a tag." : "Only ladder rungs can be changed here.";
+            return;
+        }
+
+        ReplaceTag.Open(operand ?? (References.Operand is { Length: > 0 } followed ? followed : null));
+    }
+
+    private void Replace(string from, string to, IReadOnlyList<ReplaceRowViewModel> rows)
+    {
+        if (!CanEditHere || _routine is not { Routine: var routine })
+        {
+            return;
+        }
+
+        int done = 0;
+        string what = rows.Count == 1 ? $"rung {Text(rows[0].Index)}" : $"{Text(rows.Count)} rungs";
+        Develop.EditRungs(routine, $"Replaced {from} with {to} on {what} of {routine.QualifiedName}", rungs =>
+        {
+            // Only a rung that still says what was shown.
+            foreach (ReplaceRowViewModel row in rows.Where(r => r.Index < rungs.Count && rungs[r.Index].Text == r.Before))
+            {
+                rungs[row.Index].Text = row.After;
+                done++;
+            }
+        });
+        ShowDraftRung(rows[0].Index);
+        LogicMessage = $"Replaced {from} with {to} on {Text(done)} rung{(done == 1 ? string.Empty : "s")}. It is one step in Develop > History, where it can be taken back.";
+    }
+
     private void BuildRungEditCommands()
     {
+        ReplaceTag = new ReplaceTagViewModel(
+            () => _routine is { } shown && CanEditHere ? [.. shown.Lines.Select((l, i) => (Line: l, Row: i)).Where(l => l.Line is { IsRemoved: false, RungText: not null })
+                .Select(l => (shown.IsEdited ? l.Line.Location : l.Row, l.Line.RungText!))] : [],
+            () => CanEditHere ? Develop.ScopeOf(_routine!.Routine) : null,
+            () => SelectedLine is { IsRemoved: false } line ? IndexOf(line) : null,
+            (typed, caret) => _routine is { Routine: var routine } ? RungCompletion.ForTag(typed, caret, Develop.ScopeOf(routine), _logic?.Points, DescriptionOf) : CompletionList.None,
+            Replace);
         EditHereCommand = new RelayParameterCommand(o => EditHere(LineOf(o)), o => CanChange(LineOf(o)));
         InsertAboveCommand = new RelayParameterCommand(o => InsertHere(LineOf(o), 0), o => CanChange(LineOf(o)));
         InsertBelowCommand = new RelayParameterCommand(o => InsertHere(LineOf(o), 1), o => CanChange(LineOf(o)));
@@ -104,6 +150,7 @@ public sealed partial class MainViewModel
 
     private void Begin(LogicLineViewModel line, int index, bool isNew, string text, string comment)
     {
+        _rungEdit?.FinishTypingOrDrop();
         if (_rungEdit is { IsDirty: true })
         {
             // Keeping the one that is open redraws the routine, so the line has to be found again.
@@ -125,7 +172,13 @@ public sealed partial class MainViewModel
 
         SelectLine(line);
         RoutineInfo routine = _routine!.Routine;
-        var edit = new RungEditViewModel(index, isNew, text, comment, () => Develop.ScopeOf(routine), Develop.Shapes, KeepRungEditAndShow, CancelRungEdit);
+        var edit = new RungEditViewModel(index, isNew, text, comment, () => Develop.ScopeOf(routine), Develop.Shapes, KeepRungEditAndShow, CancelRungEdit,
+            (typed, caret) => RungCompletion.At(typed, caret, Develop.ScopeOf(routine), _logic?.Points, DescriptionOf))
+        {
+            Describe = DescribeOperand,
+            Descriptions = Descriptions,
+        };
+        Develop.TextLikeLastTime(edit);
         RungEdit = edit;
         _editRoutine = routine;
         _editAnchor = IndexOf(line);
@@ -167,6 +220,7 @@ public sealed partial class MainViewModel
             return null;
         }
 
+        edit.FinishTypingOrDrop();
         CancelRungEdit();
         if (!edit.IsDirty)
         {

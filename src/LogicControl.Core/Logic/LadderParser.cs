@@ -45,12 +45,13 @@ public static class LadderParser
             extra.AddRange(ReadSeries(text, ref i, problems, depth: 0).Items);
         }
 
-        return new LadderRung(new LadderSeries(extra), problems);
+        return new LadderRung(new LadderSeries(extra) { Start = root.Start, End = i }, problems);
     }
 
     private static LadderSeries ReadSeries(string text, ref int i, List<string> problems, int depth)
     {
         var items = new List<LadderNode>();
+        int begin = i;
 
         while (i < text.Length)
         {
@@ -59,7 +60,7 @@ public static class LadderParser
             if (c is ']' or ',')
             {
                 // The end of this leg; the caller decides whether that is legal here.
-                return new LadderSeries(items);
+                return new LadderSeries(items) { Start = begin, End = i };
             }
 
             if (c == ';')
@@ -100,7 +101,7 @@ public static class LadderParser
                     problems.Add($"The branch at position {open + 1} has only one leg.");
                 }
 
-                items.Add(new LadderBranch(legs));
+                items.Add(new LadderBranch(legs) { Start = open, End = i });
                 continue;
             }
 
@@ -109,7 +110,7 @@ public static class LadderParser
                 int start = i;
                 if (RungParser.TryReadInstruction(text, ref i) is { } instruction)
                 {
-                    items.Add(new LadderInstruction(instruction));
+                    items.Add(new LadderInstruction(instruction) { Start = start, End = i });
                 }
                 else
                 {
@@ -127,7 +128,7 @@ public static class LadderParser
             i++;
         }
 
-        return new LadderSeries(items);
+        return new LadderSeries(items) { Start = begin, End = i };
     }
 }
 
@@ -143,6 +144,11 @@ public sealed record LadderRung(LadderSeries Root, IReadOnlyList<string> Problem
 /// <summary>An item on a rung: an instruction or a branch.</summary>
 public abstract record LadderNode
 {
+    /// <summary>The stretch of the rung's text it was read from: <c>text[Start..End]</c>.</summary>
+    public int Start { get; init; }
+
+    public int End { get; init; }
+
     public abstract IEnumerable<Instruction> Instructions { get; }
 }
 
@@ -159,5 +165,18 @@ public sealed record LadderBranch(IReadOnlyList<LadderSeries> Legs) : LadderNode
 /// <summary>Items in a row, left to right. An empty series is a plain wire.</summary>
 public sealed record LadderSeries(IReadOnlyList<LadderNode> Items)
 {
+    /// <summary>Where it starts in the text: 0, or just after the <c>[</c> or <c>,</c> that opens a leg.</summary>
+    public int Start { get; init; }
+
+    /// <summary>Where it stops: at the <c>,</c> or <c>]</c> that ends a leg.</summary>
+    public int End { get; init; }
+
+    /// <summary>
+    /// The place in the text in front of item <paramref name="index"/>, or after the last one. No two
+    /// gaps of a rung share a place, so it says which gap is meant.
+    /// </summary>
+    public int SpotAt(int index) =>
+        index < Items.Count ? Items[index].Start : Items.Count > 0 ? Items[^1].End : Start;
+
     public IEnumerable<Instruction> Instructions => Items.SelectMany(n => n.Instructions);
 }

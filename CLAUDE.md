@@ -39,7 +39,8 @@ src/LogicControl.Core/        engine - MUST NOT reference any UI assembly
     Model/                    plain records for what an export contains
     L5x/L5xReader.cs          L5X -> PlcProject. Tolerant: every attribute optional
     Logic/                    rung parsing, operand -> tag names, instruction tables, rung colouring,
-                              LadderParser (branch tree) and LadderLayout (geometry for the view)
+                              LadderParser (branch tree), LadderLayout (geometry for the view), LadderPlaces and
+                              LadderEdit (what is picked on a drawn rung, and changes to it)
     Simulation/               the Logic tab's test mode: Simulator (scans, calls, scope), SimInstructions
                               (what each instruction does), SimMemory + ExportValues (tags and their
                               values from the export), SimRungState + SimPoint (what a view asks)
@@ -113,6 +114,11 @@ installer/                    Inno Setup script; tools/publish.ps1 builds exe + 
 - **The checker warns when it does not know** and errors only on what Studio 5000 would refuse. An
   instruction outside InstructionSignatures is a warning, never an error. `?` for a timer's
   Preset/Accum is what Studio exports and is not flagged.
+- Whatever shows a routine sets `MainViewModel.Routine`, and that opens or finds its tab
+  (`MainViewModel.OpenRoutines.cs`); nothing else adds or removes one.
+- The rung editor (`RungEditViewModel`, on the Logic tab and, live, in Develop) changes the drawing, but the neutral text is still the rung: each change
+  is a `LadderEdit` from text to text that leaves the rest as written, a `LadderSelection` is a stretch
+  of that text, and `MainWindow.LadderEdit.cs` only turns keys and clicks into calls.
 - `LadderRungView` and `TopologyView` draw in OnRender; their colours are dependency properties fed
   from tokens by the `LadderRung` and `Topology` styles. Never look a brush up inside OnRender.
 - **Every jump into the logic goes through `MainViewModel.Visit`**, which records where the person

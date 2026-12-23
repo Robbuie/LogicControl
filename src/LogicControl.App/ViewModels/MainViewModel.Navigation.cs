@@ -1,4 +1,5 @@
 using LogicControl.App.Composition;
+using LogicControl.App.ViewModels.Develop;
 using LogicControl.Core.Analysis;
 using LogicControl.Core.Authoring;
 using LogicControl.Core.Logic;
@@ -76,13 +77,10 @@ public sealed partial class MainViewModel
     private string _describedDrafts = string.Empty;
 
     /// <summary>The project's, or for a tag that is only drafted so far, the draft's.</summary>
-    private string? DescriptionOf(string operand)
-    {
-        if (_routine?.Routine is not { } routine)
-        {
-            return null;
-        }
+    private string? DescriptionOf(string operand) => _routine is { } shown ? DescriptionIn(shown.Routine, operand) : null;
 
+    private string? DescriptionIn(RoutineInfo routine, string operand)
+    {
         if (_logic?.DescriptionOf(routine, operand) is { } text)
         {
             return text;
@@ -146,6 +144,15 @@ public sealed partial class MainViewModel
         PreviousUseCommand = new RelayCommand(() => StepUse(-1));
         ShowCallersCommand = new RelayCommand(ShowCallers, () => _routine is not null);
         BuildRungEditCommands();
+        BuildOpenRoutineCommands();
+        Develop.Names = new LogicNames(() => _logic?.Points, DescriptionIn, (routine, operand) => _logic?.Describe(routine, operand));
+        PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(Descriptions) && _rungEdit is { } edit)
+            {
+                edit.Descriptions = Descriptions;
+            }
+        };
     }
 
     private static string? OperandIn(object? o) => o as string ?? (o as LadderTarget)?.Operand;
@@ -354,6 +361,7 @@ public sealed partial class MainViewModel
         bool other = _routine is null || !ReferenceEquals(_routine.Routine, routine);
         if (other)
         {
+            LeaveRoutine();
             KeepRungEdit();
             Routine = ViewOf(routine);
         }
@@ -432,8 +440,10 @@ public sealed partial class MainViewModel
         bool same = analysis is not null && Same(_controller, analysis.Project.Controller.Name);
         _controller = analysis?.Project.Controller.Name;
         _logic = analysis is null ? null : new LogicReferences(analysis);
+        ResetOpenRoutines(same, _logic);
         LogicMessage = null;
         GoTo.IsOpen = false;
+        ReplaceTag.Close();
         References.Clear();
         Test.Reset(keepWatches: same);
         if (!same)
@@ -450,8 +460,10 @@ public sealed partial class MainViewModel
 
     private void OnRoutineChanged()
     {
+        MarkOpenRoutine();
         SelectInOrganizer();
         Test.RoutineChanged();
+        ReplaceTag.Refresh();
         ShowCallersCommand.NotifyCanExecuteChanged();
         NotifyRungEditCommands();
     }

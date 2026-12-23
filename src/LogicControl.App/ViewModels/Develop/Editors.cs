@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using LogicControl.App.Composition;
 using LogicControl.Core.Authoring;
+using LogicControl.Core.Model;
 
 namespace LogicControl.App.ViewModels.Develop;
 
@@ -216,7 +217,8 @@ public sealed class RoutineEditorViewModel : ObservableObject, IRungHost
     {
         _owner = owner;
         _routine = routine;
-        Rungs = new RungListViewModel(owner, routine.Rungs, () => RungScope.ForProgram(owner.Context, _routine.Program));
+        Rungs = new RungListViewModel(owner, routine.Rungs, () => RungScope.ForProgram(owner.Context, _routine.Program),
+            () => new RoutineInfo { Name = _routine.Name, Owner = _routine.Program });
     }
 
     public string Heading => "Ladder routine";
@@ -339,7 +341,8 @@ public sealed class AoiEditorViewModel : ObservableObject, IRungHost
             LocalTags.Add(new AoiLocalRowViewModel(this, l));
         }
 
-        Rungs = new RungListViewModel(owner, aoi.Logic, () => RungScope.ForAoi(owner.Context, _aoi));
+        Rungs = new RungListViewModel(owner, aoi.Logic, () => RungScope.ForAoi(owner.Context, _aoi),
+            () => new RoutineInfo { Name = "Logic", Owner = _aoi.Name, OwnerIsAoi = true });
 
         AddParameterCommand = new RelayCommand(() =>
         {
