@@ -329,6 +329,41 @@ public class LadderEditTests
         Assert.Equal(end, edit.Text);
     }
 
+    [Theory]
+    [InlineData("XIC(?)", false)]
+    [InlineData("XIC(?)", true)]
+    [InlineData("TON(?,1000,0)", false)]
+    public void DeleteRightAfterAddingTakesTheInstructionOutAgain(string added, bool back)
+    {
+        RungEditViewModel edit = Edit("XIC(Robot_OK)OTE(Conveyor_Run);");
+        string before = edit.Text;
+        edit.Select(Pick(before, "XIC(Robot_OK)"));
+        edit.InsertSnippetCommand.Execute(added);
+        Assert.NotNull(edit.Typing);
+        Assert.True(edit.DeleteTyped(back));
+        Assert.Null(edit.Typing);
+        Assert.Equal(before, edit.Text);
+        edit.UndoCommand.Execute(null);
+        Assert.Contains(added, edit.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void DeleteInANameIsAboutItsLettersUntilNoneAreLeft()
+    {
+        RungEditViewModel edit = Edit("XIC(Robot_OK)OTE(Conveyor_Run);");
+        edit.Select(Pick(edit.Text, "XIC(Robot_OK)"));
+        edit.Type();
+        Assert.False(edit.DeleteTyped(back: false));
+        edit.Typing!.Text = string.Empty;
+        Assert.False(edit.DeleteTyped(back: true));
+        Assert.True(edit.DeleteTyped(back: false));
+        Assert.Equal("OTE(Conveyor_Run);", edit.Text);
+
+        // In the box for a new instruction there is nothing to take out.
+        edit.TypeInstruction();
+        Assert.False(edit.DeleteTyped(back: false));
+    }
+
     [Fact]
     public void BackspaceTakesAnInstructionButOnlyPicksABranch()
     {

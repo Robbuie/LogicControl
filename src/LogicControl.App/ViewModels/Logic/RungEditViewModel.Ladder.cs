@@ -283,6 +283,25 @@ public sealed partial class RungEditViewModel
         }
     }
 
+    /// <summary>
+    /// Delete or Backspace in the box over an operand. A new instruction opens that box by itself, so
+    /// while its '?' is untouched the key means the instruction; and once the box is empty, so does
+    /// Delete - not Backspace, which a person erasing a name may press once too often. False when
+    /// the key is only about the letters.
+    /// </summary>
+    public bool DeleteTyped(bool back)
+    {
+        if (_typing is not { IsInstruction: false } typing
+            || !(typing is { IsTouched: false, Text: "?", At.Operand: 0 } || (!back && typing.Text.Length == 0)))
+        {
+            return false;
+        }
+
+        CancelTyping();
+        Selection = _anchor = typing.At;
+        return Change(LadderEdit.Delete);
+    }
+
     /// <summary>The picked logic as text, for the clipboard; null for a gap.</summary>
     public string? Copy() => CanEditLadder && !_selection.IsSpot ? Text[_selection.Start.._selection.End] : null;
 

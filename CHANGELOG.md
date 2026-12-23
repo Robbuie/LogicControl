@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.1 - Delete key on the ladder
+
+- Delete and Backspace take out an instruction you have just added, while it is still asking for its
+  tag. In the box over a tag, Delete once more when it is empty does the same.
+
 ## 0.13.0 - edit on the ladder, several routines open
 
 - **Rungs are edited on the drawing**, in the place of the rung, with the neutral text out of sight

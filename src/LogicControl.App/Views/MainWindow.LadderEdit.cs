@@ -201,7 +201,8 @@ public partial class MainWindow
 
         if (e.NewValue is not LadderTypingViewModel typing)
         {
-            bool had = box.IsKeyboardFocused;
+            // Nowhere in particular counts too: the ladder's keys must work after a name is picked with the mouse.
+            bool had = box.IsKeyboardFocusWithin || Keyboard.FocusedElement is null or Window;
             box.Visibility = Visibility.Collapsed;
             if (had)
             {
@@ -278,6 +279,9 @@ public partial class MainWindow
             case Key.Tab:
                 edit.FinishTyping(Keyboard.Modifiers == ModifierKeys.Shift ? TypingEnd.Previous : TypingEnd.Next);
                 e.Handled = true;
+                break;
+            case Key.Delete or Key.Back when Keyboard.Modifiers == ModifierKeys.None && !e.IsRepeat:
+                e.Handled = edit.DeleteTyped(back: e.Key == Key.Back);
                 break;
             case Key.Escape:
                 edit.CancelTyping();
